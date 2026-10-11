@@ -808,20 +808,24 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         (!cfgs.is_empty()).then(|| cfgs.join(" && "))
     }
 
-    /// Os itens de produção de um ficheiro: todos, recursivamente, exceto os módulos `#[cfg(test)]`.
+    /// Os itens de produção de um ficheiro: TODOS, a qualquer profundidade — dentro de módulos, de corpos de funções,
+    /// de blocos e de `impl` —, exceto os módulos `#[cfg(test)]`. Uma `fn` aninhada com um nome vigiado conta (V-C4 do
+    /// verifier R8.5c).
     fn itens_de_producao(f: &syn::File) -> Vec<&syn::Item> {
-        fn junta<'a>(itens: &'a [syn::Item], out: &mut Vec<&'a syn::Item>) {
-            for it in itens {
+        use syn::visit::Visit;
+        struct V<'ast>(Vec<&'ast syn::Item>);
+        impl<'ast> Visit<'ast> for V<'ast> {
+            fn visit_item(&mut self, it: &'ast syn::Item) {
                 if let syn::Item::Mod(m) = it {
-                    if e_cfg_test(&m.attrs) { continue; }
-                    if let Some((_, dentro)) = &m.content { junta(dentro, out); }
+                    if e_cfg_test(&m.attrs) { return; }
                 }
-                out.push(it);
+                self.0.push(it);
+                syn::visit::visit_item(self, it);
             }
         }
-        let mut out = Vec::new();
-        junta(&f.items, &mut out);
-        out
+        let mut v = V(Vec::new());
+        v.visit_file(f);
+        v.0
     }
 
     fn nome_e_attrs(it: &syn::Item) -> Option<(String, &[syn::Attribute])> {
@@ -927,6 +931,8 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         assert!(tokens(real).contains('2'), "comentários não contam: {}", tokens(real));
         let aninhado = syn::parse_file("mod a { fn probe_linux() {} } fn probe_linux() {}").unwrap();
         assert!(std::panic::catch_unwind(|| { unico(&aninhado, "probe_linux", None); }).is_err(), "módulo aninhado conta");
+        let em_corpo = syn::parse_file("fn probe_sysfs() { fn mapear_entradas() {} } fn mapear_entradas() {}").unwrap();
+        assert!(std::panic::catch_unwind(|| { unico(&em_corpo, "mapear_entradas", None); }).is_err(), "fn dentro de fn conta");
         let em_teste = syn::parse_file("#[cfg(test)] mod tests { fn probe_linux() {} } fn probe_linux() {}").unwrap();
         unico(&em_teste, "probe_linux", None);
         for evasao in ["macro_rules! m { () => {} } m!();", "#[cfg_attr(any(), cfg(any()))] fn x() {}",
@@ -1389,12 +1395,22 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         assert_eq!(mapeadas[1].as_ref().map_err(|e| e.to_string()).err().as_deref(), Some("EIO"));
         assert_eq!(mapeadas[2].as_ref().ok(), Some(&cabo("eth1")));
         assert_eq!(mapeadas[3].as_ref().map_err(|e| e.to_string()).err().as_deref(), Some("EIO2"));
-        // e o probe_sysfs de produção usa EXATAMENTE este mapeamento sobre o read_dir real (AST)
-        let f = producao();
-        let syn::Item::Fn(p) = unico(&f, "probe_sysfs", Some("any (test , target_os = \"linux\")")) else { panic!() };
-        let ultima = p.block.stmts.last().expect("probe_sysfs tem corpo");
-        let esperado: syn::Expr = syn::parse_str("classificar_entradas(SONDA, mapear_entradas(entradas, ler_dir_entry))").unwrap();
-        assert_eq!(tokens(ultima), tokens(&syn::Stmt::Expr(esperado, None)), "a última expressão do probe_sysfs");
+        // e o probe_sysfs de produção é EXATAMENTE este (AST, o item inteiro): o read_dir real vai direto ao mapeamento,
+        // sem nenhum `let` que o filtre antes (V-B1d/V-B2d do verifier R8.5c)
+        item_exato("probe_sysfs", Some("any (test , target_os = \"linux\")"), r#"
+            #[cfg(any(test, target_os = "linux"))]
+            fn probe_sysfs(raiz: &std::path::Path) -> Result<(), NetworkPolicyError> {
+                const SONDA: &str = "sysfs /sys/class/net";
+
+                if !raiz.exists() {
+                    return Err(NetworkPolicyError::ProbeFailed { probe: SONDA, error: format!("{} not found", raiz.display()) });
+                }
+                let entradas = std::fs::read_dir(raiz).map_err(|e| NetworkPolicyError::ProbeFailed {
+                    probe: SONDA,
+                    error: format!("read_dir: {e}"),
+                })?;
+                classificar_entradas(SONDA, mapear_entradas(entradas, ler_dir_entry))
+            }"#);
         item_exato("ler_dir_entry", Some("any (test , target_os = \"linux\")"), r#"
             #[cfg(any(test, target_os = "linux"))]
             fn ler_dir_entry(e: std::fs::DirEntry) -> EntradaSysfs {
