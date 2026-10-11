@@ -942,6 +942,56 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         }
     }
 
+    /// Os únicos `cfg` permitidos no código de produção deste ficheiro. `test` só aparece nas formas
+    /// `any(test, target_os = …)`, que COMPILAM o item também nos testes. Uma variante `cfg(not(test))` (ou
+    /// `all(not(test), …)`) existiria só no binário de produção e nenhum teste unitário a veria (W-A1t/W-A2t/W-Vt do
+    /// verifier R8.5c, ronda 2).
+    const CFG_PERMITIDOS: [&str; 6] = [
+        "target_os = \"macos\"",
+        "target_os = \"linux\"",
+        "any (test , target_os = \"macos\")",
+        "any (test , target_os = \"linux\")",
+        "any (test , target_os = \"linux\" , target_os = \"macos\")",
+        "not (any (target_os = \"macos\" , target_os = \"linux\"))",
+    ];
+
+    fn verificar_cfgs_e_nomes(f: &syn::File) {
+        use syn::visit::Visit;
+        struct V(Vec<String>);
+        impl<'ast> Visit<'ast> for V {
+            fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+                if !e_cfg_test(&m.attrs) { syn::visit::visit_item_mod(self, m); }
+            }
+            fn visit_attribute(&mut self, a: &'ast syn::Attribute) {
+                if a.path().is_ident("cfg") {
+                    if let syn::Meta::List(l) = &a.meta { self.0.push(l.tokens.to_string()); } else { self.0.push(tokens(&a.meta)); }
+                }
+            }
+        }
+        let mut v = V(vec![]);
+        v.visit_file(f);
+        let fora: Vec<&String> = v.0.iter().filter(|c| !CFG_PERMITIDOS.contains(&c.as_str())).collect();
+        assert!(fora.is_empty(), "cfg não permitido em produção: {fora:?}");
+        // todos os nomes de fn/const/static de produção são únicos (a qualquer profundidade): nenhuma variante paralela
+        let mut nomes: Vec<String> = itens_de_producao(f).into_iter().filter_map(|it| nome_e_attrs(it).map(|(n, _)| n)).collect();
+        nomes.sort();
+        let repetidos: Vec<&String> = nomes.windows(2).filter(|w| w[0] == w[1]).map(|w| &w[0]).collect();
+        assert!(repetidos.is_empty(), "nome repetido em produção: {repetidos:?}");
+    }
+
+    #[test]
+    fn r85c_c_producao_sem_variantes_so_de_producao() {
+        verificar_cfgs_e_nomes(&producao());
+        // controlo negativo do próprio detetor (KB-012): as formas W-* têm de ser vistas
+        for isca in ["#[cfg(test)] fn x() {} #[cfg(all(not(test), target_os = \"macos\"))] fn x() {}",
+                     "#[cfg(not(test))] fn y() {}",
+                     "#[cfg(target_os = \"macos\")] fn z() {} #[cfg(target_os = \"linux\")] fn z() {}",
+                     "fn w() { #[cfg(not(test))] let _ = 1; }"] {
+            let f = syn::parse_file(isca).unwrap();
+            assert!(std::panic::catch_unwind(|| verificar_cfgs_e_nomes(&f)).is_err(), "não visto: {isca}");
+        }
+    }
+
     /// Os nomes vigiados existem todos, uma vez cada (em produção, pelo AST).
     #[test]
     fn r85c_c_cada_nome_vigiado_existe_uma_vez() {
