@@ -7,3 +7,9 @@ description = "Hardware Abstraction Layer — the single boundary between the Co
 
 [dependencies]
 led-core = { path = "../led-core" }
+
+[dev-dependencies]
+# R8.5c (TD-029): estruturais por AST sobre o fonte de network_guard.rs — comentários fora da árvore, itens com cfg
+# contados à parte, uma ocorrência por nome vigiado. Só testes; já estavam no Cargo.lock (transitivos).
+syn = { version = "2", features = ["full", "visit", "extra-traits"] }
+quote = "1"

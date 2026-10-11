@@ -874,6 +874,8 @@ name = "led-hal"
 version = "0.1.0"
 dependencies = [
  "led-core",
+ "quote",
+ "syn 2.0.117",
 ]
 
 [[package]]

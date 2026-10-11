@@ -206,29 +206,40 @@ fn probe_macos() -> Result<(), NetworkPolicyError> {
     probe_macos_com(networksetup_real, ifconfig_real)
 }
 
-/// macOS: `networksetup -listallhardwareports` (a lista de portas, ou `ProbeFailed`).
+/// macOS: `networksetup -listallhardwareports` (a lista de portas, ou `ProbeFailed`). Só corre o comando; o
+/// que a corrida significa é decidido por [`portas_da_corrida`] (testada com saídas reais capturadas).
 #[cfg(target_os = "macos")]
 fn networksetup_real() -> Result<String, NetworkPolicyError> {
-    let ports_out = std::process::Command::new("/usr/sbin/networksetup")
-        .arg("-listallhardwareports")
-        .output()
-        .map_err(|e| NetworkPolicyError::ProbeFailed {
-            probe: "networksetup -listallhardwareports",
-            error: e.to_string(),
-        })?;
-    if !ports_out.status.success() {
-        return Err(NetworkPolicyError::ProbeFailed {
-            probe: "networksetup -listallhardwareports",
-            error: format!("exit status {}", ports_out.status),
-        });
-    }
-    Ok(String::from_utf8_lossy(&ports_out.stdout).to_string())
+    portas_da_corrida(std::process::Command::new("/usr/sbin/networksetup").arg("-listallhardwareports").output())
 }
 
-/// macOS: `ifconfig <iface>` — `None` se não correu; `Some((exit ok, stdout))` caso contrário.
+/// macOS: o resultado de correr o `networksetup`: não correr ou sair com erro é `ProbeFailed`; senão, o stdout.
+#[cfg(any(test, target_os = "macos"))]
+fn portas_da_corrida(corrida: std::io::Result<std::process::Output>) -> Result<String, NetworkPolicyError> {
+    let saida = corrida.map_err(|e| NetworkPolicyError::ProbeFailed {
+        probe: "networksetup -listallhardwareports",
+        error: e.to_string(),
+    })?;
+    if !saida.status.success() {
+        return Err(NetworkPolicyError::ProbeFailed {
+            probe: "networksetup -listallhardwareports",
+            error: format!("exit status {}", saida.status),
+        });
+    }
+    Ok(String::from_utf8_lossy(&saida.stdout).to_string())
+}
+
+/// macOS: `ifconfig <iface>` — `None` se não correu; `Some((exit ok, stdout))` caso contrário. Só corre o comando;
+/// a leitura da corrida é [`ifconfig_da_corrida`].
 #[cfg(target_os = "macos")]
 fn ifconfig_real(iface: &str) -> Option<(bool, String)> {
-    let o = std::process::Command::new("/sbin/ifconfig").arg(iface).output().ok()?;
+    ifconfig_da_corrida(std::process::Command::new("/sbin/ifconfig").arg(iface).output())
+}
+
+/// macOS: o resultado de correr o `ifconfig`: `None` se não correu, senão `(exit ok, stdout)` — o exit nunca se perde.
+#[cfg(any(test, target_os = "macos"))]
+fn ifconfig_da_corrida(corrida: std::io::Result<std::process::Output>) -> Option<(bool, String)> {
+    let o = corrida.ok()?;
     Some((o.status.success(), String::from_utf8_lossy(&o.stdout).to_string()))
 }
 
@@ -399,10 +410,23 @@ fn probe_sysfs(raiz: &std::path::Path) -> Result<(), NetworkPolicyError> {
         probe: SONDA,
         error: format!("read_dir: {e}"),
     })?;
-    classificar_entradas(
-        SONDA,
-        entradas.map(|r| r.map(|e| ler_entrada(&e.path(), e.file_name().to_string_lossy().to_string()))),
-    )
+    classificar_entradas(SONDA, mapear_entradas(entradas, ler_dir_entry))
+}
+
+/// Linux: cada entrada do `read_dir` → `EntradaSysfs`, pela ordem. Um `Err` do `read_dir` continua `Err` na MESMA
+/// posição — nunca desaparece nem vira outra coisa (H11; B1/B2 do falsificador R8.5c).
+#[cfg(any(test, target_os = "linux"))]
+fn mapear_entradas<E>(
+    entradas: impl Iterator<Item = std::io::Result<E>>,
+    ler: impl Fn(E) -> EntradaSysfs,
+) -> impl Iterator<Item = std::io::Result<EntradaSysfs>> {
+    entradas.map(move |r| r.map(&ler))
+}
+
+/// Linux: uma entrada real do `read_dir` — o caminho (o symlink, que `ler_entrada` segue) e o nome.
+#[cfg(any(test, target_os = "linux"))]
+fn ler_dir_entry(e: std::fs::DirEntry) -> EntradaSysfs {
+    ler_entrada(&e.path(), e.file_name().to_string_lossy().to_string())
 }
 
 /// Linux: a raiz real das interfaces de rede.
@@ -758,32 +782,175 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
     // Cada um afirma o VEREDITO (variante + Display exato). A frase do journal para estes mesmos valores é
     // afirmada no led-daemon-bin (`r85c_journal_por_sobrevivente`), pela entrada da tabela `FRASES`.
 
-    /// O fonte de PRODUÇÃO deste ficheiro (até ao `mod tests`), sem comentários `//` nem espaços.
-    fn producao_normalizada() -> String {
-        let f = include_str!("network_guard.rs");
-        let producao = &f[..f.find("#[cfg(test)]\nmod tests").expect("mod tests")];
-        normaliza(producao)
+    // ── Estruturais por AST (syn) — R8.5c, correção por classe do FALSE_GREEN C1/C2/C3 ───────────────────
+    //
+    // O fonte é lido pelo `syn`: os comentários (`//` e `/* */`, aninhados ou não) não existem na árvore, e por isso não
+    // contam nem escondem nada. Cada nome vigiado tem de aparecer EXATAMENTE uma vez no código de produção (fora de
+    // módulos `#[cfg(test)]`), com o `cfg` esperado; as ocorrências são agrupadas por `cfg` na mensagem, por isso uma isca
+    // atrás de `#[cfg(any())]` ou de outro `cfg` conta e reprova. Macros ao nível de item (que gerariam itens que o `syn`
+    // não vê), `cfg_attr` e `use … as <nome vigiado>` são proibidos no código de produção deste ficheiro.
+
+    use quote::ToTokens;
+
+    /// Os nomes cuja ligação produção ↔ caminho testado os estruturais fixam.
+    const VIGIADOS: [&str; 11] = ["probe_wifi", "probe_macos", "probe_linux", "networksetup_real", "ifconfig_real",
+        "probe_macos_com", "probe_sysfs", "mapear_entradas", "ler_dir_entry", "ler_entrada", "RAIZ_SYSFS"];
+
+    fn e_cfg_test(attrs: &[syn::Attribute]) -> bool {
+        attrs.iter().any(|a| a.path().is_ident("cfg") && a.meta.to_token_stream().to_string() == "cfg (test)")
     }
-    fn normaliza(t: &str) -> String {
-        t.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<String>().chars().filter(|c| !c.is_whitespace()).collect()
+
+    /// O `cfg` de um item (o predicado, como texto de tokens), ou `None` se não tiver.
+    fn cfg_de(attrs: &[syn::Attribute]) -> Option<String> {
+        let cfgs: Vec<String> = attrs.iter().filter(|a| a.path().is_ident("cfg"))
+            .map(|a| match &a.meta { syn::Meta::List(l) => l.tokens.to_string(), m => m.to_token_stream().to_string() })
+            .collect();
+        (!cfgs.is_empty()).then(|| cfgs.join(" && "))
     }
-    /// O item que começa em `inicio` até à chaveta que fecha o seu corpo.
-    fn item(fonte: &str, inicio: &str) -> String {
-        let i = fonte.find(inicio).unwrap_or_else(|| panic!("{inicio} não encontrado"));
-        let mut prof = 0i32;
-        for (j, c) in fonte[i..].char_indices() {
-            match c {
-                '{' => prof += 1,
-                '}' => {
-                    prof -= 1;
-                    if prof == 0 {
-                        return fonte[i..i + j + 1].to_string();
-                    }
+
+    /// Os itens de produção de um ficheiro: todos, recursivamente, exceto os módulos `#[cfg(test)]`.
+    fn itens_de_producao(f: &syn::File) -> Vec<&syn::Item> {
+        fn junta<'a>(itens: &'a [syn::Item], out: &mut Vec<&'a syn::Item>) {
+            for it in itens {
+                if let syn::Item::Mod(m) = it {
+                    if e_cfg_test(&m.attrs) { continue; }
+                    if let Some((_, dentro)) = &m.content { junta(dentro, out); }
                 }
-                _ => {}
+                out.push(it);
             }
         }
-        panic!("{inicio}: corpo sem fecho")
+        let mut out = Vec::new();
+        junta(&f.items, &mut out);
+        out
+    }
+
+    fn nome_e_attrs(it: &syn::Item) -> Option<(String, &[syn::Attribute])> {
+        match it {
+            syn::Item::Fn(x) => Some((x.sig.ident.to_string(), &x.attrs)),
+            syn::Item::Const(x) => Some((x.ident.to_string(), &x.attrs)),
+            syn::Item::Static(x) => Some((x.ident.to_string(), &x.attrs)),
+            _ => None,
+        }
+    }
+
+    /// O ÚNICO item de produção chamado `nome`, que tem de ter o `cfg` esperado. Zero ou mais de uma ocorrência reprova,
+    /// com as ocorrências agrupadas por `cfg`.
+    fn unico<'a>(f: &'a syn::File, nome: &str, cfg: Option<&str>) -> &'a syn::Item {
+        let ocorrencias: Vec<(&syn::Item, Option<String>)> = itens_de_producao(f).into_iter()
+            .filter_map(|it| nome_e_attrs(it).filter(|(n, _)| n == nome).map(|(_, a)| (it, cfg_de(a))))
+            .collect();
+        let por_cfg: Vec<String> = ocorrencias.iter().map(|(_, c)| format!("{c:?}")).collect();
+        assert_eq!(ocorrencias.len(), 1, "`{nome}` tem de existir UMA vez em produção; ocorrências por cfg: {por_cfg:?}");
+        assert_eq!(ocorrencias[0].1.as_deref(), cfg, "`{nome}`: cfg inesperado");
+        ocorrencias[0].0
+    }
+
+    fn tokens(t: &impl ToTokens) -> String { t.to_token_stream().to_string() }
+
+    /// O item sem os `#[doc]` (os `///` são atributos `doc`: documentação, sem efeito no código). Todos os outros
+    /// atributos — `cfg` incluído — ficam e contam.
+    fn sem_doc(it: &syn::Item) -> syn::Item {
+        let mut it = it.clone();
+        let attrs = match &mut it {
+            syn::Item::Fn(x) => &mut x.attrs,
+            syn::Item::Const(x) => &mut x.attrs,
+            syn::Item::Static(x) => &mut x.attrs,
+            _ => return it,
+        };
+        attrs.retain(|a| !a.path().is_ident("doc"));
+        it
+    }
+
+    /// O código de produção deste ficheiro, já verificado contra as três evasões que o `syn` não resolve sozinho.
+    fn producao() -> syn::File {
+        let f = syn::parse_file(include_str!("network_guard.rs")).expect("network_guard.rs é Rust válido");
+        verificar_sem_evasoes(&f);
+        f
+    }
+
+    fn verificar_sem_evasoes(f: &syn::File) {
+        use syn::visit::Visit;
+        struct V { macros: Vec<String>, cfg_attr: usize, renomeados: Vec<String> }
+        impl<'ast> Visit<'ast> for V {
+            fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+                if !e_cfg_test(&m.attrs) { syn::visit::visit_item_mod(self, m); }
+            }
+            fn visit_item_macro(&mut self, m: &'ast syn::ItemMacro) { self.macros.push(tokens(&m.mac.path)); }
+            fn visit_attribute(&mut self, a: &'ast syn::Attribute) { if a.path().is_ident("cfg_attr") { self.cfg_attr += 1; } }
+            fn visit_use_rename(&mut self, r: &'ast syn::UseRename) { self.renomeados.push(r.rename.to_string()); }
+            fn visit_use_name(&mut self, n: &'ast syn::UseName) { self.renomeados.push(n.ident.to_string()); }
+        }
+        let mut v = V { macros: vec![], cfg_attr: 0, renomeados: vec![] };
+        v.visit_file(f);
+        assert!(v.macros.is_empty(), "macro ao nível de item em produção (gera itens que o syn não vê): {:?}", v.macros);
+        assert_eq!(v.cfg_attr, 0, "cfg_attr em produção");
+        let vigiados_importados: Vec<&String> = v.renomeados.iter().filter(|n| VIGIADOS.contains(&n.as_str())).collect();
+        assert!(vigiados_importados.is_empty(), "`use` traz um nome vigiado de outro sítio: {vigiados_importados:?}");
+    }
+
+    /// O item de produção `nome` (único, com o `cfg` dado) é EXATAMENTE `esperado` (atributos, assinatura e corpo).
+    fn item_exato(nome: &str, cfg: Option<&str>, esperado: &str) {
+        let f = producao();
+        let real = sem_doc(unico(&f, nome, cfg));
+        let esp: syn::Item = syn::parse_str(esperado).expect("item esperado válido");
+        assert_eq!(tokens(&real), tokens(&esp), "`{nome}` em produção não é o esperado");
+    }
+
+    /// Todas as strings literais do código de produção (fora de `#[cfg(test)]`).
+    fn literais_de_producao(f: &syn::File) -> Vec<String> {
+        use syn::visit::Visit;
+        struct V(Vec<String>);
+        impl<'ast> Visit<'ast> for V {
+            fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+                if !e_cfg_test(&m.attrs) { syn::visit::visit_item_mod(self, m); }
+            }
+            fn visit_lit_str(&mut self, l: &'ast syn::LitStr) { self.0.push(l.value()); }
+        }
+        let mut v = V(vec![]);
+        v.visit_file(f);
+        v.0
+    }
+
+    /// Controlo negativo dos próprios estruturais (KB-012): as iscas do FALSE_GREEN C1/C2/C3 TÊM de ser vistas.
+    #[test]
+    fn r85c_c_os_estruturais_ast_veem_as_iscas() {
+        let isca_cfg = syn::parse_file(r#"
+            #[cfg(any())] fn probe_macos() -> u8 { 1 }
+            #[cfg(target_os = "macos")] fn probe_macos() -> u8 { 2 }"#).unwrap();
+        assert!(std::panic::catch_unwind(|| { unico(&isca_cfg, "probe_macos", Some("target_os = \"macos\"")); }).is_err(),
+            "duas definições (uma atrás de cfg(any())) têm de reprovar");
+        let comentario = syn::parse_file(r#"
+            /* #[cfg(target_os = "macos")] fn probe_macos() -> u8 { 9 } */
+            // fn probe_macos() -> u8 { 8 }
+            #[cfg(target_os = "macos")] fn probe_macos() -> u8 { 2 }"#).unwrap();
+        let real = unico(&comentario, "probe_macos", Some("target_os = \"macos\""));
+        assert!(tokens(real).contains('2'), "comentários não contam: {}", tokens(real));
+        let aninhado = syn::parse_file("mod a { fn probe_linux() {} } fn probe_linux() {}").unwrap();
+        assert!(std::panic::catch_unwind(|| { unico(&aninhado, "probe_linux", None); }).is_err(), "módulo aninhado conta");
+        let em_teste = syn::parse_file("#[cfg(test)] mod tests { fn probe_linux() {} } fn probe_linux() {}").unwrap();
+        unico(&em_teste, "probe_linux", None);
+        for evasao in ["macro_rules! m { () => {} } m!();", "#[cfg_attr(any(), cfg(any()))] fn x() {}",
+                       "use crate::outro as probe_macos;", "use crate::probe_linux;"] {
+            let f = syn::parse_file(evasao).unwrap();
+            assert!(std::panic::catch_unwind(|| verificar_sem_evasoes(&f)).is_err(), "evasão não vista: {evasao}");
+        }
+    }
+
+    /// Os nomes vigiados existem todos, uma vez cada (em produção, pelo AST).
+    #[test]
+    fn r85c_c_cada_nome_vigiado_existe_uma_vez() {
+        let f = producao();
+        let cfg_mac = Some("target_os = \"macos\"");
+        let cfg_linux = Some("target_os = \"linux\"");
+        let cfg_teste_mac = Some("any (test , target_os = \"macos\")");
+        let cfg_teste_linux = Some("any (test , target_os = \"linux\")");
+        for (nome, cfg) in [("probe_wifi", None), ("probe_macos", cfg_mac), ("probe_linux", cfg_linux),
+            ("networksetup_real", cfg_mac), ("ifconfig_real", cfg_mac), ("probe_macos_com", cfg_teste_mac),
+            ("probe_sysfs", cfg_teste_linux), ("mapear_entradas", cfg_teste_linux), ("ler_dir_entry", cfg_teste_linux),
+            ("ler_entrada", cfg_teste_linux), ("RAIZ_SYSFS", cfg_teste_linux)] {
+            assert!(VIGIADOS.contains(&nome));
+            unico(&f, nome, cfg);
+        }
     }
 
     const PORTAS: &str = "Hardware Port: Wi-Fi\nDevice: en0\nEthernet Address: aa\n\nHardware Port: Ethernet\nDevice: en1\n";
@@ -860,9 +1027,8 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
 
     #[test]
     fn r85c_l2_probe_linux_nao_tem_fallback() {
-        // (a) estrutural: o corpo de produção é EXATAMENTE a chamada — sem fallback para o algoritmo antigo
-        let f = producao_normalizada();
-        assert_eq!(item(&f, "#[cfg(target_os=\"linux\")]fnprobe_linux()"), normaliza(PROBE_LINUX));
+        // (a) estrutural (AST): o item de produção é EXATAMENTE a chamada — sem fallback para o algoritmo antigo
+        item_exato("probe_linux", Some("target_os = \"linux\""), PROBE_LINUX);
         // (b) a regra: um rádio phy80211 em `dormant` é INDETERMINADO (o algoritmo antigo dizia desligado)
         let sys = Sysfs::novo(&[("wlan0", false, true, Some("INTERFACE=wlan0\n"), Some("dormant\n"))]);
         let esperado = NetworkPolicyError::ProbeFailed {
@@ -894,9 +1060,8 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
 
     #[test]
     fn r85c_l3_probe_failed_nao_vira_ok() {
-        let corpo = item(&producao_normalizada(), "#[cfg(target_os=\"linux\")]fnprobe_linux()");
-        assert!(!corpo.contains("Ok(") && !corpo.contains("match"), "probe_linux reinterpreta o resultado: {corpo}");
-        assert_eq!(corpo, normaliza(PROBE_LINUX));
+        // o item inteiro é a chamada (AST): nenhum `Ok(`, `match` ou `?` pode reinterpretar o resultado
+        item_exato("probe_linux", Some("target_os = \"linux\""), PROBE_LINUX);
         // o veredito que o probe_linux tem de devolver sem reinterpretar: operstate `unknown` → ProbeFailed
         veredito_sysfs(&[("wlan0", true, false, Some("DEVTYPE=wlan\n"), Some("unknown\n"))],
             Some("estado WiFi indeterminado: wlan0=unknown"), None);
@@ -919,12 +1084,16 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
             });
         }"#;
 
+    const PROBE_MACOS: &str = r#"
+        #[cfg(target_os = "macos")]
+        fn probe_macos() -> Result<(), NetworkPolicyError> {
+            probe_macos_com(networksetup_real, ifconfig_real)
+        }"#;
+
     #[test]
     fn r85c_l4_probe_failed_nao_vira_unavailable() {
-        let corpo = item(&producao_normalizada(), "fnprobe_wifi()");
-        let linux = &corpo[corpo.find("#[cfg(target_os=\"linux\")]").unwrap()..corpo.find("#[cfg(not(").unwrap()];
-        assert_eq!(linux, "#[cfg(target_os=\"linux\")]returnprobe_linux();", "o ramo Linux devolve a sonda sem a tocar");
-        assert_eq!(corpo, normaliza(PROBE_WIFI));
+        // o ramo Linux devolve a sonda sem a tocar: o item inteiro é exatamente PROBE_WIFI (AST)
+        item_exato("probe_wifi", None, PROBE_WIFI);
         // o veredito é ProbeFailed (bloqueia), nunca ProbeUnavailable (prosseguiria com aviso): operstate ilegível
         veredito_sysfs(&[("wlan1", false, true, Some("DEVTYPE=wlan\n"), None)],
             Some("estado WiFi indeterminado: wlan1=operstate ilegivel"), None);
@@ -932,26 +1101,24 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
 
     #[test]
     fn r85c_l5_resultado_da_sonda_nao_e_ignorado() {
-        let corpo = item(&producao_normalizada(), "fnprobe_wifi()");
-        assert!(corpo.contains("returnprobe_linux();") && corpo.contains("returnprobe_macos();"));
-        assert!(!corpo.contains("let_=") && !corpo.contains("Ok(())"), "o resultado da sonda é descartado: {corpo}");
-        assert_eq!(corpo, normaliza(PROBE_WIFI));
+        // o resultado das sondas é devolvido, nunca descartado: o item inteiro é exatamente PROBE_WIFI (AST)
+        item_exato("probe_wifi", None, PROBE_WIFI);
         // o veredito que não pode ser descartado: WiFi ATIVO → WifiActive
         veredito_sysfs(&[("eth0", false, false, Some("INTERFACE=eth0\n"), Some("up\n")),
                          ("wlan0", true, false, Some("DEVTYPE=wlan\n"), Some("up\n"))], None, Some(&["wlan0"]));
-        assert_eq!(item(&producao_normalizada(), "#[cfg(target_os=\"macos\")]fnprobe_macos()"),
-            "#[cfg(target_os=\"macos\")]fnprobe_macos()->Result<(),NetworkPolicyError>{probe_macos_com(networksetup_real,ifconfig_real)}");
+        item_exato("probe_macos", Some("target_os = \"macos\""), PROBE_MACOS);
     }
 
     #[test]
     fn r85c_l6_raiz_e_sys_class_net() {
         assert_eq!(RAIZ_SYSFS, "/sys/class/net");
-        let f = producao_normalizada();
-        assert_eq!(f.matches("\"/sys/class/net\"").count(), 1, "o literal da raiz real existe UMA vez: {f}");
-        assert!(f.contains("constRAIZ_SYSFS:&str=\"/sys/class/net\";"), "e é o RAIZ_SYSFS");
-        let corpo = item(&f, "#[cfg(target_os=\"linux\")]fnprobe_linux()");
-        let corpo = &corpo[corpo.find('{').unwrap()..];
-        assert!(corpo.contains("RAIZ_SYSFS") && !corpo.contains('"'), "probe_linux usa RAIZ_SYSFS e nenhum literal: {corpo}");
+        let f = producao();
+        let literais = literais_de_producao(&f);
+        assert_eq!(literais.iter().filter(|l| *l == "/sys/class/net").count(), 1, "o literal da raiz real existe UMA vez");
+        item_exato("RAIZ_SYSFS", Some("any (test , target_os = \"linux\")"),
+            "#[cfg(any(test, target_os = \"linux\"))] const RAIZ_SYSFS: &str = \"/sys/class/net\";");
+        // probe_linux usa RAIZ_SYSFS e nenhum literal: o item inteiro é a chamada
+        item_exato("probe_linux", Some("target_os = \"linux\""), PROBE_LINUX);
         // um rádio PCI (só phy80211/, nome wlp*) ativo é visto pela regra: WifiActive
         veredito_sysfs(&[("wlp2s0", false, true, Some("INTERFACE=wlp2s0\n"), Some("up\n"))], None, Some(&["wlp2s0"]));
     }
@@ -1043,16 +1210,251 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         }
     }
 
-    /// A API pública do led-hal neste ficheiro continua a ser exatamente a de 8b99cef (4 itens).
+    /// A API pública do led-hal neste ficheiro continua a ser exatamente a de 8b99cef (4 itens) — pelo AST: qualquer
+    /// `pub` (incluindo `pub(crate)` e `pub` dentro de `impl`) fora de `#[cfg(test)]` conta.
     #[test]
     fn r85c_api_publica_inalterada() {
-        let f = producao_normalizada();
-        let mut publicos: Vec<&str> = ["pubenum", "pubtrait", "pubstruct", "pubfn", "pubconst", "pubtype", "pubmod", "pubuse", "pub("]
-            .iter().flat_map(|k| f.match_indices(k).map(|(i, _)| &f[i..(i + 30).min(f.len())])).collect();
-        publicos.sort();
-        assert_eq!(publicos.len(), 4, "{publicos:?}");
-        for nome in ["pubenumNetworkPolicyError", "pubtraitNetworkGuard", "pubstructPermissiveGuard;", "pubstructWifiBlockGuard;"] {
-            assert!(publicos.iter().any(|p| p.starts_with(nome)), "{nome} em {publicos:?}");
+        use syn::visit::Visit;
+        struct V(Vec<String>);
+        impl<'ast> Visit<'ast> for V {
+            fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+                if !e_cfg_test(&m.attrs) { syn::visit::visit_item_mod(self, m); }
+            }
+            fn visit_item(&mut self, i: &'ast syn::Item) {
+                let vis = match i {
+                    syn::Item::Enum(x) => Some((&x.vis, x.ident.to_string())),
+                    syn::Item::Trait(x) => Some((&x.vis, x.ident.to_string())),
+                    syn::Item::Struct(x) => Some((&x.vis, x.ident.to_string())),
+                    syn::Item::Fn(x) => Some((&x.vis, x.sig.ident.to_string())),
+                    syn::Item::Const(x) => Some((&x.vis, x.ident.to_string())),
+                    syn::Item::Static(x) => Some((&x.vis, x.ident.to_string())),
+                    syn::Item::Type(x) => Some((&x.vis, x.ident.to_string())),
+                    syn::Item::Mod(x) => Some((&x.vis, x.ident.to_string())),
+                    syn::Item::Use(x) => Some((&x.vis, tokens(&x.tree))),
+                    _ => None,
+                };
+                if let Some((v, n)) = vis { if !matches!(v, syn::Visibility::Inherited) { self.0.push(n); } }
+                syn::visit::visit_item(self, i);
+            }
+            fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+                if !matches!(f.vis, syn::Visibility::Inherited) { self.0.push(format!("impl fn {}", f.sig.ident)); }
+            }
         }
+        let mut v = V(vec![]);
+        v.visit_file(&producao());
+        v.0.sort();
+        assert_eq!(v.0, ["NetworkGuard", "NetworkPolicyError", "PermissiveGuard", "WifiBlockGuard"]);
+    }
+
+    // ── R8.5c, correção por classe: os ADAPTADORES do macOS, com saídas REAIS capturadas (A1/A2/A4/A5) ───────────
+    //
+    // Fixtures em `fixtures/r85c-macos/` (README: origem, anonimização e limites). A corrida é construída com o exit
+    // real (`ExitStatus::from_raw`, unix), por isso a leitura do exit é testada e não suposta.
+
+    const NS_COM_WIFI: &str = include_str!("../fixtures/r85c-macos/networksetup_com_wifi.txt");
+    const NS_SEM_WIFI: &str = include_str!("../fixtures/r85c-macos/networksetup_sem_wifi.DERIVADA.txt");
+    const IFC_EN0_ATIVA: &str = include_str!("../fixtures/r85c-macos/ifconfig_en0_ativa.txt");
+    const IFC_INATIVA: &str = include_str!("../fixtures/r85c-macos/ifconfig_en1_inativa.txt");
+    const IFC_EN99_STDERR: &str = include_str!("../fixtures/r85c-macos/ifconfig_en99_inexistente.stderr.txt");
+
+    #[cfg(unix)]
+    fn corrida(codigo: i32, stdout: &str, stderr: &str) -> std::io::Result<std::process::Output> {
+        use std::os::unix::process::ExitStatusExt;
+        Ok(std::process::Output {
+            status: std::process::ExitStatus::from_raw(codigo << 8),
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: stderr.as_bytes().to_vec(),
+        })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn r85c_a_networksetup_real_capturado() {
+        assert_eq!(portas_da_corrida(corrida(0, NS_COM_WIFI, "")), Ok(NS_COM_WIFI.to_string()));
+        assert_eq!(parse_macos_wifi_interfaces(NS_COM_WIFI), vec!["en0".to_string()], "a porta Wi-Fi real é en0");
+        assert_eq!(parse_macos_wifi_interfaces(NS_SEM_WIFI), Vec::<String>::new());
+        // exit != 0 é ProbeFailed com o exit real (nunca a lista vazia = «sem WiFi»)
+        assert_eq!(portas_da_corrida(corrida(1, "", "erro")), Err(NetworkPolicyError::ProbeFailed {
+            probe: "networksetup -listallhardwareports", error: "exit status exit status: 1".into() }));
+        // não correu → ProbeFailed com o erro do SO
+        let nao_correu = portas_da_corrida(Err(std::io::Error::new(std::io::ErrorKind::NotFound, "sem networksetup")));
+        assert_eq!(nao_correu, Err(NetworkPolicyError::ProbeFailed {
+            probe: "networksetup -listallhardwareports", error: "sem networksetup".into() }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn r85c_a_ifconfig_real_capturado_ativa_inativa_inexistente() {
+        assert_eq!(ifconfig_da_corrida(corrida(0, IFC_EN0_ATIVA, "")), Some((true, IFC_EN0_ATIVA.to_string())));
+        assert_eq!(ifconfig_da_corrida(corrida(1, "", IFC_EN99_STDERR)), Some((false, String::new())),
+            "o exit 1 real do ifconfig de uma interface inexistente não se perde");
+        assert_eq!(ifconfig_da_corrida(Err(std::io::Error::other("sem ifconfig"))), None);
+        // a regra inteira sobre as capturas reais (porta Wi-Fi = en0)
+        let ativa = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")),
+            |i| { assert_eq!(i, "en0"); ifconfig_da_corrida(corrida(0, IFC_EN0_ATIVA, "")) });
+        assert_eq!(ativa, Err(NetworkPolicyError::WifiActive { interfaces: vec!["en0".into()] }));
+        let inativa = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")),
+            |_| ifconfig_da_corrida(corrida(0, IFC_INATIVA, "")));
+        assert_eq!(inativa, Ok(()));
+        let inexistente = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")),
+            |_| ifconfig_da_corrida(corrida(1, "", IFC_EN99_STDERR)));
+        assert_eq!(inexistente, Err(NetworkPolicyError::ProbeFailed {
+            probe: "ifconfig", error: "estado WiFi indeterminado: en0=ifconfig com exit != 0".into() }));
+        let sem_wifi = probe_macos_com(|| portas_da_corrida(corrida(0, NS_SEM_WIFI, "")),
+            |i| panic!("sem porta Wi-Fi não se consulta {i}"));
+        assert_eq!(sem_wifi, Ok(()));
+    }
+
+    /// Os adaptadores reais de produção são EXATAMENTE «correr o comando + a função pura testada acima» (AST).
+    #[test]
+    fn r85c_a_adaptadores_sao_so_a_corrida() {
+        item_exato("networksetup_real", Some("target_os = \"macos\""), r#"
+            #[cfg(target_os = "macos")]
+            fn networksetup_real() -> Result<String, NetworkPolicyError> {
+                portas_da_corrida(std::process::Command::new("/usr/sbin/networksetup").arg("-listallhardwareports").output())
+            }"#);
+        item_exato("ifconfig_real", Some("target_os = \"macos\""), r#"
+            #[cfg(target_os = "macos")]
+            fn ifconfig_real(iface: &str) -> Option<(bool, String)> {
+                ifconfig_da_corrida(std::process::Command::new("/sbin/ifconfig").arg(iface).output())
+            }"#);
+    }
+
+    /// No macOS REAL (este Mac e o runner macos-26), com ORÁCULO INDEPENDENTE: os comandos são corridos pelo próprio
+    /// teste e lidos com regras escritas aqui; os adaptadores e o `probe_macos()` reais têm de concordar. Mata A1/A2
+    /// (adaptador constante ou vazio) e A4/A5 (exit ignorado) sem assumir o estado do WiFi.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn r85c_a_adaptadores_reais_contra_oraculo_independente() {
+        use std::process::Command;
+        let ns = Command::new("/usr/sbin/networksetup").arg("-listallhardwareports").output().expect("networksetup");
+        assert!(ns.status.success());
+        let ns_txt = String::from_utf8_lossy(&ns.stdout).to_string();
+        assert_eq!(networksetup_real(), Ok(ns_txt.clone()), "o adaptador devolve o stdout real do networksetup");
+        // estado de cada interface: a linha `status:` (o resto do ifconfig tem contadores que mudam entre corridas)
+        let status = |t: &str| t.lines().map(str::trim).filter(|l| l.starts_with("status:")).map(String::from).collect::<Vec<_>>();
+        let lista = Command::new("/sbin/ifconfig").arg("-l").output().expect("ifconfig -l");
+        let ifaces: Vec<String> = String::from_utf8_lossy(&lista.stdout).split_whitespace().map(String::from).collect();
+        let mut ativas_vistas = 0usize;
+        for i in &ifaces {
+            let o = Command::new("/sbin/ifconfig").arg(i).output().expect("ifconfig");
+            let (ok, txt) = ifconfig_real(i).expect("o ifconfig corre");
+            assert_eq!(ok, o.status.success(), "{i}: exit");
+            assert_eq!(status(&txt), status(&String::from_utf8_lossy(&o.stdout)), "{i}: linha status");
+            if status(&txt) == ["status: active"] { ativas_vistas += 1; }
+        }
+        assert!(ativas_vistas > 0, "pré-condição do controlo de A1: nenhuma interface ativa nesta máquina ({ifaces:?})");
+        let inexistente = Command::new("/sbin/ifconfig").arg("lumyxnao0").output().expect("ifconfig");
+        assert!(!inexistente.status.success());
+        assert_eq!(ifconfig_real("lumyxnao0").map(|(ok, _)| ok), Some(false), "o exit != 0 real chega ao veredito");
+        // o veredito real: oráculo independente sobre as mesmas corridas
+        let mut wifi = Vec::new();
+        let mut linhas = ns_txt.lines().map(str::trim);
+        while let Some(l) = linhas.next() {
+            if l == "Hardware Port: Wi-Fi" || l == "Hardware Port: AirPort" {
+                if let Some(d) = linhas.next().and_then(|d| d.strip_prefix("Device: ")) { wifi.push(d.to_string()); }
+            }
+        }
+        let (mut ativas, mut duvida) = (Vec::new(), false);
+        for w in &wifi {
+            let o = Command::new("/sbin/ifconfig").arg(w).output().expect("ifconfig");
+            match (o.status.success(), status(&String::from_utf8_lossy(&o.stdout)).as_slice()) {
+                (true, [s]) if s == "status: active" => ativas.push(w.clone()),
+                (true, [s]) if s == "status: inactive" => {}
+                _ => duvida = true,
+            }
+        }
+        eprintln!("ORACULO wifi={wifi:?} ativas={ativas:?} duvida={duvida}");
+        let real = probe_macos();
+        match (&real, ativas.is_empty(), duvida) {
+            (Err(NetworkPolicyError::WifiActive { interfaces }), false, _) => assert_eq!(interfaces, &ativas),
+            (Err(NetworkPolicyError::ProbeFailed { .. }), true, true) => {}
+            (Ok(()), true, false) => {}
+            _ => panic!("probe_macos() real = {real:?}, oráculo: wifi={wifi:?} ativas={ativas:?} dúvida={duvida}"),
+        }
+    }
+
+    // ── R8.5c, correção por classe: o MAPEAMENTO do read_dir (B1/B2) e o symlink para diretório (B5) ──────────────
+
+    /// Um `Err` do `read_dir` continua `Err` na MESMA posição: nunca desaparece (B1, `flatten`) nem vira outra coisa (B2).
+    #[test]
+    fn r85c_b_mapear_entradas_preserva_err_na_posicao() {
+        let entradas = vec![Ok("eth0"), Err(std::io::Error::other("EIO")), Ok("eth1"), Err(std::io::Error::other("EIO2"))];
+        let mapeadas: Vec<std::io::Result<EntradaSysfs>> = mapear_entradas(entradas.into_iter(), cabo).collect();
+        assert_eq!(mapeadas.len(), 4, "nenhuma entrada desaparece");
+        assert_eq!(mapeadas[0].as_ref().ok(), Some(&cabo("eth0")));
+        assert_eq!(mapeadas[1].as_ref().map_err(|e| e.to_string()).err().as_deref(), Some("EIO"));
+        assert_eq!(mapeadas[2].as_ref().ok(), Some(&cabo("eth1")));
+        assert_eq!(mapeadas[3].as_ref().map_err(|e| e.to_string()).err().as_deref(), Some("EIO2"));
+        // e o probe_sysfs de produção usa EXATAMENTE este mapeamento sobre o read_dir real (AST)
+        let f = producao();
+        let syn::Item::Fn(p) = unico(&f, "probe_sysfs", Some("any (test , target_os = \"linux\")")) else { panic!() };
+        let ultima = p.block.stmts.last().expect("probe_sysfs tem corpo");
+        let esperado: syn::Expr = syn::parse_str("classificar_entradas(SONDA, mapear_entradas(entradas, ler_dir_entry))").unwrap();
+        assert_eq!(tokens(ultima), tokens(&syn::Stmt::Expr(esperado, None)), "a última expressão do probe_sysfs");
+        item_exato("ler_dir_entry", Some("any (test , target_os = \"linux\")"), r#"
+            #[cfg(any(test, target_os = "linux"))]
+            fn ler_dir_entry(e: std::fs::DirEntry) -> EntradaSysfs {
+                ler_entrada(&e.path(), e.file_name().to_string_lossy().to_string())
+            }"#);
+        item_exato("mapear_entradas", Some("any (test , target_os = \"linux\")"), r#"
+            #[cfg(any(test, target_os = "linux"))]
+            fn mapear_entradas<E>(
+                entradas: impl Iterator<Item = std::io::Result<E>>,
+                ler: impl Fn(E) -> EntradaSysfs,
+            ) -> impl Iterator<Item = std::io::Result<EntradaSysfs>> {
+                entradas.map(move |r| r.map(&ler))
+            }"#);
+    }
+
+    /// O mapeamento sobre um DIRETÓRIO REAL, com o formato de /sys/class/net: diretório, symlink para diretório (como
+    /// TODAS as interfaces reais do sysfs), ficheiro e symlink pendurado. Oráculo independente: `std::fs` + tabela à mão.
+    #[test]
+    fn r85c_b_mapeamento_read_dir_sobre_diretorio_real() {
+        let sys = Sysfs::novo(&[("eth0", false, false, Some("INTERFACE=eth0\n"), Some("up\n"))]);
+        let dev = Sysfs::novo(&[("wlan0", true, false, Some("DEVTYPE=wlan\n"), Some("up\n"))]);
+        std::os::unix::fs::symlink(dev.0.join("wlan0"), sys.0.join("wlan0")).unwrap();
+        std::fs::write(sys.0.join("bonding_masters"), "").unwrap();
+        std::os::unix::fs::symlink(sys.0.join("nao-existe"), sys.0.join("wlx9")).unwrap();
+        let mut vistas: Vec<(String, EntradaSysfs)> = mapear_entradas(std::fs::read_dir(&sys.0).unwrap(), ler_dir_entry)
+            .map(|r| r.expect("entrada legível"))
+            .map(|e| (match &e { EntradaSysfs::Interface { nome, .. } | EntradaSysfs::Ilegivel { nome, .. } => nome.clone(),
+                                 EntradaSysfs::NaoDiretorio => "bonding_masters".into() }, e))
+            .collect();
+        vistas.sort_by(|a, b| a.0.cmp(&b.0));
+        // oráculo independente: o que cada entrada É, só com std::fs (seguindo o symlink, como o kernel faz no sysfs)
+        for (nome, e) in &vistas {
+            let p = sys.0.join(nome);
+            let link = std::fs::symlink_metadata(&p).unwrap().file_type().is_symlink();
+            let tipo = match std::fs::metadata(&p) { Err(_) => "ilegivel", Ok(m) if m.is_dir() => "interface", Ok(_) => "nao_diretorio" };
+            eprintln!("ORACULO {nome}: symlink={link} tipo={tipo}");
+            let visto = match e { EntradaSysfs::Interface { .. } => "interface", EntradaSysfs::Ilegivel { .. } => "ilegivel",
+                                  EntradaSysfs::NaoDiretorio => "nao_diretorio" };
+            assert_eq!(visto, tipo, "{nome}");
+        }
+        let iface = |nome: &str, wireless: bool, uevent: &str| EntradaSysfs::Interface { nome: nome.into(), wireless,
+            phy80211: false, uevent: Some(uevent.into()), operstate: Some("up\n".into()) };
+        assert_eq!(vistas, vec![
+            ("bonding_masters".to_string(), EntradaSysfs::NaoDiretorio),
+            ("eth0".to_string(), iface("eth0", false, "INTERFACE=eth0\n")),
+            ("wlan0".to_string(), iface("wlan0", true, "DEVTYPE=wlan\n")),
+            ("wlx9".to_string(), EntradaSysfs::Ilegivel { nome: "wlx9".into(), porque: "metadata ilegivel".into() }),
+        ]);
+        // e o veredito de produção sobre esse diretório: a interface-symlink ativa vence a indeterminada
+        assert_eq!(probe_sysfs(&sys.0), Err(NetworkPolicyError::WifiActive { interfaces: vec!["wlan0".into()] }));
+    }
+
+    /// Em TODAS as plataformas: um symlink para diretório conta como interface (no sysfs real, todas as interfaces são
+    /// symlinks para /sys/devices/…). Mata B5 (`symlink_metadata` em vez de `metadata`).
+    #[test]
+    fn r85c_b5_symlink_para_diretorio_e_interface() {
+        let dev = Sysfs::novo(&[("wlp2s0", false, true, Some("INTERFACE=wlp2s0\n"), Some("up\n"))]);
+        let sys = Sysfs::novo(&[]);
+        std::os::unix::fs::symlink(dev.0.join("wlp2s0"), sys.0.join("wlp2s0")).unwrap();
+        assert!(std::fs::symlink_metadata(sys.0.join("wlp2s0")).unwrap().file_type().is_symlink(), "pré-condição: é symlink");
+        assert_eq!(ler_entrada(&sys.0.join("wlp2s0"), "wlp2s0".into()), EntradaSysfs::Interface {
+            nome: "wlp2s0".into(), wireless: false, phy80211: true,
+            uevent: Some("INTERFACE=wlp2s0\n".into()), operstate: Some("up\n".into()) });
+        assert_eq!(probe_sysfs(&sys.0), Err(NetworkPolicyError::WifiActive { interfaces: vec!["wlp2s0".into()] }));
     }
 }
