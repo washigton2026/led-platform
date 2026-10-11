@@ -1276,6 +1276,9 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         // exit != 0 é ProbeFailed com o exit real (nunca a lista vazia = «sem WiFi»)
         assert_eq!(portas_da_corrida(corrida(1, "", "erro")), Err(NetworkPolicyError::ProbeFailed {
             probe: "networksetup -listallhardwareports", error: "exit status exit status: 1".into() }));
+        // … mesmo que o stdout traga uma lista (o exit decide, não o stdout — A5 do falsificador R8.5c)
+        assert_eq!(portas_da_corrida(corrida(1, NS_COM_WIFI, "")), Err(NetworkPolicyError::ProbeFailed {
+            probe: "networksetup -listallhardwareports", error: "exit status exit status: 1".into() }));
         // não correu → ProbeFailed com o erro do SO
         let nao_correu = portas_da_corrida(Err(std::io::Error::new(std::io::ErrorKind::NotFound, "sem networksetup")));
         assert_eq!(nao_correu, Err(NetworkPolicyError::ProbeFailed {
