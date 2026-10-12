@@ -874,20 +874,26 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
 
     fn verificar_sem_evasoes(f: &syn::File) {
         use syn::visit::Visit;
-        struct V { macros: Vec<String>, cfg_attr: usize, renomeados: Vec<String> }
+        struct V { macros: Vec<String>, cfg_attr: usize, renomeados: Vec<String>, cfg_macro: usize }
         impl<'ast> Visit<'ast> for V {
             fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
                 if !e_cfg_test(&m.attrs) { syn::visit::visit_item_mod(self, m); }
             }
             fn visit_item_macro(&mut self, m: &'ast syn::ItemMacro) { self.macros.push(tokens(&m.mac.path)); }
+            // `cfg!(…)` numa expressão escolhe o comportamento por perfil/teste sem nenhum atributo (R-Dm/R-Tm, ronda 3)
+            fn visit_macro(&mut self, m: &'ast syn::Macro) {
+                if m.path.is_ident("cfg") { self.cfg_macro += 1; }
+                syn::visit::visit_macro(self, m);
+            }
             fn visit_attribute(&mut self, a: &'ast syn::Attribute) { if a.path().is_ident("cfg_attr") { self.cfg_attr += 1; } }
             fn visit_use_rename(&mut self, r: &'ast syn::UseRename) { self.renomeados.push(r.rename.to_string()); }
             fn visit_use_name(&mut self, n: &'ast syn::UseName) { self.renomeados.push(n.ident.to_string()); }
         }
-        let mut v = V { macros: vec![], cfg_attr: 0, renomeados: vec![] };
+        let mut v = V { macros: vec![], cfg_attr: 0, renomeados: vec![], cfg_macro: 0 };
         v.visit_file(f);
         assert!(v.macros.is_empty(), "macro ao nível de item em produção (gera itens que o syn não vê): {:?}", v.macros);
         assert_eq!(v.cfg_attr, 0, "cfg_attr em produção");
+        assert_eq!(v.cfg_macro, 0, "cfg!(…) em produção (comportamento escolhido por perfil ou por teste)");
         let vigiados_importados: Vec<&String> = v.renomeados.iter().filter(|n| VIGIADOS.contains(&n.as_str())).collect();
         assert!(vigiados_importados.is_empty(), "`use` traz um nome vigiado de outro sítio: {vigiados_importados:?}");
     }
@@ -936,7 +942,9 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         let em_teste = syn::parse_file("#[cfg(test)] mod tests { fn probe_linux() {} } fn probe_linux() {}").unwrap();
         unico(&em_teste, "probe_linux", None);
         for evasao in ["macro_rules! m { () => {} } m!();", "#[cfg_attr(any(), cfg(any()))] fn x() {}",
-                       "use crate::outro as probe_macos;", "use crate::probe_linux;"] {
+                       "use crate::outro as probe_macos;", "use crate::probe_linux;",
+                       "fn v() -> u8 { if !cfg!(debug_assertions) { return 0; } 1 }",
+                       "fn t() -> u8 { if cfg!(not(test)) { 0 } else { 1 } }"] {
             let f = syn::parse_file(evasao).unwrap();
             assert!(std::panic::catch_unwind(|| verificar_sem_evasoes(&f)).is_err(), "evasão não vista: {evasao}");
         }
@@ -989,6 +997,41 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
                      "fn w() { #[cfg(not(test))] let _ = 1; }"] {
             let f = syn::parse_file(isca).unwrap();
             assert!(std::panic::catch_unwind(|| verificar_cfgs_e_nomes(&f)).is_err(), "não visto: {isca}");
+        }
+    }
+
+    /// O `lib.rs` exporta a guarda REAL, uma vez e sem `cfg`: nenhum re-export condicional pode trocar o
+    /// `WifiBlockGuard` por outra coisa num perfil (R-Lr do verifier R8.5c, ronda 3).
+    fn verificar_reexport(lib: &syn::File) {
+        use syn::visit::Visit;
+        struct V(Vec<String>, usize);
+        impl<'ast> Visit<'ast> for V {
+            fn visit_item_use(&mut self, u: &'ast syn::ItemUse) {
+                if tokens(&u.tree).contains("WifiBlockGuard") { self.0.push(tokens(u)); }
+            }
+            fn visit_macro(&mut self, m: &'ast syn::Macro) { if m.path.is_ident("cfg") { self.1 += 1; } }
+        }
+        let mut v = V(vec![], 0);
+        v.visit_file(lib);
+        let esperado: syn::ItemUse =
+            syn::parse_str("pub use network_guard::{NetworkGuard, NetworkPolicyError, PermissiveGuard, WifiBlockGuard};").unwrap();
+        assert_eq!(v.0, vec![tokens(&esperado)], "o lib.rs exporta o WifiBlockGuard real, uma vez e sem cfg");
+        assert_eq!(v.1, 0, "cfg!(…) no lib.rs");
+        let modulo: Vec<String> = lib.items.iter().filter_map(|i| match i {
+            syn::Item::Mod(m) if m.ident == "network_guard" => Some(tokens(m)), _ => None }).collect();
+        assert_eq!(modulo, vec!["pub mod network_guard ;".to_string()], "o módulo é declarado uma vez e sem cfg");
+    }
+
+    #[test]
+    fn r85c_c_lib_exporta_a_guarda_real_sem_cfg() {
+        verificar_reexport(&syn::parse_file(include_str!("lib.rs")).expect("lib.rs"));
+        for isca in [
+            "pub mod network_guard; pub use network_guard::{NetworkGuard, NetworkPolicyError, PermissiveGuard, WifiBlockGuard};\n#[cfg(not(debug_assertions))] pub use network_guard::{PermissiveGuard as WifiBlockGuard};",
+            "pub mod network_guard; #[cfg(debug_assertions)] pub use network_guard::{NetworkGuard, NetworkPolicyError, PermissiveGuard, WifiBlockGuard};",
+            "#[cfg(test)] pub mod network_guard; pub use network_guard::{NetworkGuard, NetworkPolicyError, PermissiveGuard, WifiBlockGuard};",
+        ] {
+            let f = syn::parse_file(isca).unwrap();
+            assert!(std::panic::catch_unwind(|| verificar_reexport(&f)).is_err(), "não visto: {isca}");
         }
     }
 
