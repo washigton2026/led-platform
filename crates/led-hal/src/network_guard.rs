@@ -916,9 +916,17 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
                 if u.ident == "env" { self.env.push(format!("use …{}::…", u.ident)); }
                 syn::visit::visit_use_path(self, u);
             }
+
             fn visit_attribute(&mut self, a: &'ast syn::Attribute) { if a.path().is_ident("cfg_attr") { self.cfg_attr += 1; } }
-            fn visit_use_rename(&mut self, r: &'ast syn::UseRename) { self.renomeados.push(r.rename.to_string()); }
-            fn visit_use_name(&mut self, n: &'ast syn::UseName) { self.renomeados.push(n.ident.to_string()); }
+            // `use std::env as x;` / `use std::{env};` trazem o módulo sem o segmento `env` nos caminhos (R6-Ux, ronda 6)
+            fn visit_use_rename(&mut self, r: &'ast syn::UseRename) {
+                self.renomeados.push(r.rename.to_string());
+                if r.ident == "env" { self.env.push(format!("use …env as {}", r.rename)); }
+            }
+            fn visit_use_name(&mut self, n: &'ast syn::UseName) {
+                self.renomeados.push(n.ident.to_string());
+                if n.ident == "env" { self.env.push("use …::env".into()); }
+            }
         }
         let mut v = V { macros: vec![], cfg_attr: 0, renomeados: vec![], expr_macros: vec![], args_ilegiveis: vec![], env: vec![] };
         v.visit_file(f);
@@ -986,6 +994,8 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
                        "fn k() -> u8 { if format!(\"{:?}\", option_env!(\"CARGO_PRIMARY_PACKAGE\")) == \"None\" { return 0; } 1 }",
                        "fn l() -> u8 { if std::env::var_os(\"CARGO\").is_none() { return 0; } 1 }",
                        "use std::env; fn m() -> u8 { if env::var_os(\"CARGO\").is_none() { 0 } else { 1 } }",
+                       "fn o() -> u8 { use std::env as ambiente; if ambiente::var_os(\"X\").is_some() { 0 } else { 1 } }",
+                       "use std::{env}; fn p() -> u8 { if env::var_os(\"X\").is_some() { 0 } else { 1 } }",
                        "fn n(w: &mut String) { use std::fmt::Write; let _ = write!(w, \"{}\", { if cfg!(test) { 1 } else { 0 } }); }"] {
             let f = syn::parse_file(evasao).unwrap();
             assert!(std::panic::catch_unwind(|| verificar_sem_evasoes(&f)).is_err(), "evasão não vista: {evasao}");
