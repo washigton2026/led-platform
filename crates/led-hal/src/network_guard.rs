@@ -878,7 +878,8 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
 
     fn verificar_sem_evasoes(f: &syn::File) {
         use syn::visit::Visit;
-        struct V { macros: Vec<String>, cfg_attr: usize, renomeados: Vec<String>, expr_macros: Vec<String> }
+        struct V { macros: Vec<String>, cfg_attr: usize, renomeados: Vec<String>, expr_macros: Vec<String>,
+                   args_ilegiveis: Vec<String>, env: Vec<String> }
         impl<'ast> Visit<'ast> for V {
             fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
                 if !e_cfg_test(&m.attrs) { syn::visit::visit_item_mod(self, m); }
@@ -887,20 +888,46 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
             // Macros em expressões: só as da lista `MACROS_PERMITIDAS`. `cfg!` escolhe o comportamento por perfil ou por
             // teste (R-Dm/R-Tm, ronda 3); `env!`/`option_env!` escolhem-no pelo ambiente do build, p.ex.
             // `CARGO_PRIMARY_PACKAGE` (R4-Ep/R4-Ev, ronda 4); `include!` traria código que o syn não vê.
+            // Os argumentos de uma macro permitida são analisados como EXPRESSÕES e visitados pelo mesmo detetor: um
+            // `option_env!` dentro de um `format!(…)` conta (R5-Fm, ronda 5). Argumentos que não se leem como
+            // expressões reprovam.
             fn visit_macro(&mut self, m: &'ast syn::Macro) {
-                self.expr_macros.push(tokens(&m.path).replace(' ', ""));
-                syn::visit::visit_macro(self, m);
+                use syn::parse::Parser;
+                let nome = tokens(&m.path).replace(' ', "");
+                self.expr_macros.push(nome.clone());
+                if MACROS_PERMITIDAS.contains(&nome.as_str()) {
+                    match syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated.parse2(m.tokens.clone()) {
+                        Ok(args) => {
+                            let args: Vec<syn::Expr> = args.into_iter().collect();
+                            for a in &args { syn::visit::visit_expr(self, a); }
+                        }
+                        Err(_) => self.args_ilegiveis.push(nome),
+                    }
+                }
+            }
+            // `std::env` em produção: só `std::env::consts::OS` (o nome do SO na mensagem do ProbeUnavailable). Ler o
+            // ambiente de execução escolheria o comportamento fora dos testes (R5-Rv: `env::var_os("CARGO")`).
+            fn visit_path(&mut self, p: &'ast syn::Path) {
+                let t = tokens(p).replace(' ', "");
+                if p.segments.iter().any(|s| s.ident == "env") && t != "std::env::consts::OS" { self.env.push(t); }
+                syn::visit::visit_path(self, p);
+            }
+            fn visit_use_path(&mut self, u: &'ast syn::UsePath) {
+                if u.ident == "env" { self.env.push(format!("use …{}::…", u.ident)); }
+                syn::visit::visit_use_path(self, u);
             }
             fn visit_attribute(&mut self, a: &'ast syn::Attribute) { if a.path().is_ident("cfg_attr") { self.cfg_attr += 1; } }
             fn visit_use_rename(&mut self, r: &'ast syn::UseRename) { self.renomeados.push(r.rename.to_string()); }
             fn visit_use_name(&mut self, n: &'ast syn::UseName) { self.renomeados.push(n.ident.to_string()); }
         }
-        let mut v = V { macros: vec![], cfg_attr: 0, renomeados: vec![], expr_macros: vec![] };
+        let mut v = V { macros: vec![], cfg_attr: 0, renomeados: vec![], expr_macros: vec![], args_ilegiveis: vec![], env: vec![] };
         v.visit_file(f);
         assert!(v.macros.is_empty(), "macro ao nível de item em produção (gera itens que o syn não vê): {:?}", v.macros);
         assert_eq!(v.cfg_attr, 0, "cfg_attr em produção");
         let fora: Vec<&String> = v.expr_macros.iter().filter(|m| !MACROS_PERMITIDAS.contains(&m.as_str())).collect();
         assert!(fora.is_empty(), "macro não permitida em produção (cfg!/env!/option_env!/include!…): {fora:?}");
+        assert!(v.args_ilegiveis.is_empty(), "argumentos de macro que não são expressões: {:?}", v.args_ilegiveis);
+        assert!(v.env.is_empty(), "std::env em produção (além de std::env::consts::OS): {:?}", v.env);
         let vigiados_importados: Vec<&String> = v.renomeados.iter().filter(|n| VIGIADOS.contains(&n.as_str())).collect();
         assert!(vigiados_importados.is_empty(), "`use` traz um nome vigiado de outro sítio: {vigiados_importados:?}");
     }
@@ -955,7 +982,11 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
                        "fn e() -> u8 { if option_env!(\"CARGO_PRIMARY_PACKAGE\").is_none() { return 0; } 1 }",
                        "fn g() -> &'static str { env!(\"LUMYX_X\") }",
                        "fn h() -> u8 { include!(\"x.rs\") }",
-                       "fn j() -> u8 { std::option_env!(\"X\").map_or(0, |_| 1) }"] {
+                       "fn j() -> u8 { std::option_env!(\"X\").map_or(0, |_| 1) }",
+                       "fn k() -> u8 { if format!(\"{:?}\", option_env!(\"CARGO_PRIMARY_PACKAGE\")) == \"None\" { return 0; } 1 }",
+                       "fn l() -> u8 { if std::env::var_os(\"CARGO\").is_none() { return 0; } 1 }",
+                       "use std::env; fn m() -> u8 { if env::var_os(\"CARGO\").is_none() { 0 } else { 1 } }",
+                       "fn n(w: &mut String) { use std::fmt::Write; let _ = write!(w, \"{}\", { if cfg!(test) { 1 } else { 0 } }); }"] {
             let f = syn::parse_file(evasao).unwrap();
             assert!(std::panic::catch_unwind(|| verificar_sem_evasoes(&f)).is_err(), "evasão não vista: {evasao}");
         }

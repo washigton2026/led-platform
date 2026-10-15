@@ -12,8 +12,36 @@
 use led_hal::{NetworkGuard, NetworkPolicyError, WifiBlockGuard};
 
 /// O veredito esperado: `Some(ativas)` se há WiFi ativo, `None` se não há; `duvida` se alguma ficou indeterminada.
+/// Compara-o duas vezes: neste processo, e num processo-filho com o AMBIENTE LIMPO (sem as variáveis `CARGO*`), como o
+/// daemon instalado corre. Uma guarda que lesse o ambiente de execução daria vereditos diferentes (R5-Rv, ronda 5).
 fn comparar(ativas: Vec<String>, duvida: bool) {
-    let real = WifiBlockGuard.check();
+    verificar(WifiBlockGuard.check(), &ativas, duvida);
+    let filho = std::process::Command::new(std::env::current_exe().expect("o binário deste teste"))
+        .args(["--exact", "filho_com_ambiente_limpo_imprime_o_veredito", "--nocapture", "--test-threads=1"])
+        .env_clear()
+        .env(MARCA_DO_FILHO, "1")
+        .output()
+        .expect("o filho corre");
+    let saida = String::from_utf8_lossy(&filho.stdout).to_string() + &String::from_utf8_lossy(&filho.stderr);
+    assert!(filho.status.success(), "o filho falhou: {saida}");
+    let linha = saida.lines().find_map(|l| l.split_once("VEREDITO_FILHO=").map(|(_, v)| v)).unwrap_or_else(|| panic!("sem veredito: {saida}"));
+    assert_eq!(linha, format!("{:?}", WifiBlockGuard.check()), "o veredito com o ambiente limpo é o mesmo");
+}
+
+/// A marca que distingue a corrida-filho (o ambiente é limpo, por isso nada mais a pode definir).
+const MARCA_DO_FILHO: &str = "LUMYX_R85C_FILHO_AMBIENTE_LIMPO";
+
+/// Só faz algo no processo-filho: imprime o veredito real com o ambiente limpo. Na corrida normal não faz nada.
+#[test]
+fn filho_com_ambiente_limpo_imprime_o_veredito() {
+    if std::env::var_os(MARCA_DO_FILHO).is_some() {
+        assert_eq!(std::env::vars_os().count(), 1, "o ambiente do filho tem só a marca");
+        println!("VEREDITO_FILHO={:?}", WifiBlockGuard.check());
+    }
+}
+
+fn verificar(real: Result<(), NetworkPolicyError>, ativas: &[String], duvida: bool) {
+    let ativas = ativas.to_vec();
     eprintln!("ORACULO ativas={ativas:?} duvida={duvida} · REAL={real:?}");
     match (&real, ativas.is_empty(), duvida) {
         (Err(NetworkPolicyError::WifiActive { interfaces }), false, _) => {
