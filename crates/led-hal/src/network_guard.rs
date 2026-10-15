@@ -792,6 +792,10 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
 
     use quote::ToTokens;
 
+    /// As únicas macros de expressão permitidas no código de produção deste ficheiro: nenhuma delas depende do perfil, do
+    /// teste ou do ambiente do build.
+    const MACROS_PERMITIDAS: [&str; 2] = ["format", "write"];
+
     /// Os nomes cuja ligação produção ↔ caminho testado os estruturais fixam.
     const VIGIADOS: [&str; 11] = ["probe_wifi", "probe_macos", "probe_linux", "networksetup_real", "ifconfig_real",
         "probe_macos_com", "probe_sysfs", "mapear_entradas", "ler_dir_entry", "ler_entrada", "RAIZ_SYSFS"];
@@ -874,26 +878,29 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
 
     fn verificar_sem_evasoes(f: &syn::File) {
         use syn::visit::Visit;
-        struct V { macros: Vec<String>, cfg_attr: usize, renomeados: Vec<String>, cfg_macro: usize }
+        struct V { macros: Vec<String>, cfg_attr: usize, renomeados: Vec<String>, expr_macros: Vec<String> }
         impl<'ast> Visit<'ast> for V {
             fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
                 if !e_cfg_test(&m.attrs) { syn::visit::visit_item_mod(self, m); }
             }
             fn visit_item_macro(&mut self, m: &'ast syn::ItemMacro) { self.macros.push(tokens(&m.mac.path)); }
-            // `cfg!(…)` numa expressão escolhe o comportamento por perfil/teste sem nenhum atributo (R-Dm/R-Tm, ronda 3)
+            // Macros em expressões: só as da lista `MACROS_PERMITIDAS`. `cfg!` escolhe o comportamento por perfil ou por
+            // teste (R-Dm/R-Tm, ronda 3); `env!`/`option_env!` escolhem-no pelo ambiente do build, p.ex.
+            // `CARGO_PRIMARY_PACKAGE` (R4-Ep/R4-Ev, ronda 4); `include!` traria código que o syn não vê.
             fn visit_macro(&mut self, m: &'ast syn::Macro) {
-                if m.path.is_ident("cfg") { self.cfg_macro += 1; }
+                self.expr_macros.push(tokens(&m.path).replace(' ', ""));
                 syn::visit::visit_macro(self, m);
             }
             fn visit_attribute(&mut self, a: &'ast syn::Attribute) { if a.path().is_ident("cfg_attr") { self.cfg_attr += 1; } }
             fn visit_use_rename(&mut self, r: &'ast syn::UseRename) { self.renomeados.push(r.rename.to_string()); }
             fn visit_use_name(&mut self, n: &'ast syn::UseName) { self.renomeados.push(n.ident.to_string()); }
         }
-        let mut v = V { macros: vec![], cfg_attr: 0, renomeados: vec![], cfg_macro: 0 };
+        let mut v = V { macros: vec![], cfg_attr: 0, renomeados: vec![], expr_macros: vec![] };
         v.visit_file(f);
         assert!(v.macros.is_empty(), "macro ao nível de item em produção (gera itens que o syn não vê): {:?}", v.macros);
         assert_eq!(v.cfg_attr, 0, "cfg_attr em produção");
-        assert_eq!(v.cfg_macro, 0, "cfg!(…) em produção (comportamento escolhido por perfil ou por teste)");
+        let fora: Vec<&String> = v.expr_macros.iter().filter(|m| !MACROS_PERMITIDAS.contains(&m.as_str())).collect();
+        assert!(fora.is_empty(), "macro não permitida em produção (cfg!/env!/option_env!/include!…): {fora:?}");
         let vigiados_importados: Vec<&String> = v.renomeados.iter().filter(|n| VIGIADOS.contains(&n.as_str())).collect();
         assert!(vigiados_importados.is_empty(), "`use` traz um nome vigiado de outro sítio: {vigiados_importados:?}");
     }
@@ -944,7 +951,11 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         for evasao in ["macro_rules! m { () => {} } m!();", "#[cfg_attr(any(), cfg(any()))] fn x() {}",
                        "use crate::outro as probe_macos;", "use crate::probe_linux;",
                        "fn v() -> u8 { if !cfg!(debug_assertions) { return 0; } 1 }",
-                       "fn t() -> u8 { if cfg!(not(test)) { 0 } else { 1 } }"] {
+                       "fn t() -> u8 { if cfg!(not(test)) { 0 } else { 1 } }",
+                       "fn e() -> u8 { if option_env!(\"CARGO_PRIMARY_PACKAGE\").is_none() { return 0; } 1 }",
+                       "fn g() -> &'static str { env!(\"LUMYX_X\") }",
+                       "fn h() -> u8 { include!(\"x.rs\") }",
+                       "fn j() -> u8 { std::option_env!(\"X\").map_or(0, |_| 1) }"] {
             let f = syn::parse_file(evasao).unwrap();
             assert!(std::panic::catch_unwind(|| verificar_sem_evasoes(&f)).is_err(), "evasão não vista: {evasao}");
         }
@@ -1009,14 +1020,19 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
             fn visit_item_use(&mut self, u: &'ast syn::ItemUse) {
                 if tokens(&u.tree).contains("WifiBlockGuard") { self.0.push(tokens(u)); }
             }
-            fn visit_macro(&mut self, m: &'ast syn::Macro) { if m.path.is_ident("cfg") { self.1 += 1; } }
+            fn visit_macro(&mut self, m: &'ast syn::Macro) {
+                let n = tokens(&m.path).replace(' ', "");
+                if ["cfg", "env", "option_env", "include", "std::env", "std::option_env", "core::option_env"].contains(&n.as_str()) {
+                    self.1 += 1;
+                }
+            }
         }
         let mut v = V(vec![], 0);
         v.visit_file(lib);
         let esperado: syn::ItemUse =
             syn::parse_str("pub use network_guard::{NetworkGuard, NetworkPolicyError, PermissiveGuard, WifiBlockGuard};").unwrap();
         assert_eq!(v.0, vec![tokens(&esperado)], "o lib.rs exporta o WifiBlockGuard real, uma vez e sem cfg");
-        assert_eq!(v.1, 0, "cfg!(…) no lib.rs");
+        assert_eq!(v.1, 0, "cfg!/env!/option_env!/include! no lib.rs");
         let modulo: Vec<String> = lib.items.iter().filter_map(|i| match i {
             syn::Item::Mod(m) if m.ident == "network_guard" => Some(tokens(m)), _ => None }).collect();
         assert_eq!(modulo, vec!["pub mod network_guard ;".to_string()], "o módulo é declarado uma vez e sem cfg");
