@@ -11,6 +11,9 @@ release/
 # them is the source of truth (led-demo / led-show-recorder examples).
 *.lumyx
 *.gif
+# show.gif (saída do `cargo run -p led-demo`, regenerada por cada ~/lumyx-e2e.sh) já cai no *.gif acima;
+# fica nomeado porque esteve trackeado até ao N1 (2026-11-28, ROADMAP 0.5) e o *.gif não o ignorava enquanto o fosse.
+show.gif
 
 # Saídas de execução — mesma razão das de cima, e a evidência CITÁVEL delas já vive
 # noutro sítio: o hash do burn-in está em docs/ROADMAP.md e em docs/runbooks/, e a
