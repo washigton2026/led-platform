@@ -9,11 +9,16 @@
 //! Limite declarado: o teste só discrimina «sempre Ok» quando a máquina tem WiFi ativo ou em dúvida. Isso acontece
 //! neste Mac (en0 ativo); um runner sem porta Wi-Fi dá Ok nos dois lados.
 
-use led_hal::{NetworkGuard, NetworkPolicyError, WifiBlockGuard};
+use led_hal::{NetworkGuard, WifiBlockGuard};
+// só o `verificar` (macOS/Linux) usa o tipo do erro (accept v3 §6.2)
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use led_hal::NetworkPolicyError;
 
 /// O veredito esperado: `Some(ativas)` se há WiFi ativo, `None` se não há; `duvida` se alguma ficou indeterminada.
 /// Compara-o duas vezes: neste processo, e num processo-filho com o AMBIENTE LIMPO (sem as variáveis `CARGO*`), como o
 /// daemon instalado corre. Uma guarda que lesse o ambiente de execução daria vereditos diferentes (R5-Rv, ronda 5).
+/// Só macOS/Linux: os únicos chamadores são os testes com oráculo dessas plataformas (accept v3 §6.2).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn comparar(ativas: Vec<String>, duvida: bool) {
     verificar(WifiBlockGuard.check(), &ativas, duvida);
     let filho = std::process::Command::new(std::env::current_exe().expect("o binário deste teste"))
@@ -40,6 +45,7 @@ fn filho_com_ambiente_limpo_imprime_o_veredito() {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn verificar(real: Result<(), NetworkPolicyError>, ativas: &[String], duvida: bool) {
     let ativas = ativas.to_vec();
     eprintln!("ORACULO ativas={ativas:?} duvida={duvida} · REAL={real:?}");

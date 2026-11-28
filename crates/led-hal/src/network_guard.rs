@@ -1287,6 +1287,8 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         assert_eq!(ler_entrada(&sys.0.join("bonding_masters"), "bonding_masters".into()), EntradaSysfs::NaoDiretorio);
     }
 
+    // cfg(unix) no teste inteiro: o objeto do teste é o symlink pendurado (std::os::unix::fs::symlink) — accept v3 §6.2.
+    #[cfg(unix)]
     #[test]
     fn r85c_metadata_ilegivel_continua_indeterminada() {
         let sys = Sysfs::novo(&[("eth0", false, false, Some("INTERFACE=eth0\n"), Some("up\n"))]);
@@ -1405,43 +1407,56 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
     // ── R8.5c, correção por classe: os ADAPTADORES do macOS, com saídas REAIS capturadas (A1/A2/A4/A5) ───────────
     //
     // Fixtures em `fixtures/r85c-macos/` (README: origem, anonimização e limites). A corrida é construída com o exit
-    // real (`ExitStatus::from_raw`, unix), por isso a leitura do exit é testada e não suposta.
+    // real (`ExitStatus::from_raw` da plataforma), por isso a leitura do exit é testada e não suposta. Correm em unix E no
+    // Windows (accept v3 §6.2, opção 2): as mensagens com o exit calculam-se do próprio `ExitStatus`, sem literais.
 
     const NS_COM_WIFI: &str = include_str!("../fixtures/r85c-macos/networksetup_com_wifi.txt");
     const NS_SEM_WIFI: &str = include_str!("../fixtures/r85c-macos/networksetup_sem_wifi.DERIVADA.txt");
     const IFC_EN0_ATIVA: &str = include_str!("../fixtures/r85c-macos/ifconfig_en0_ativa.txt");
     const IFC_INATIVA: &str = include_str!("../fixtures/r85c-macos/ifconfig_en1_inativa.txt");
+    // en0 com o WiFi DESLIGADO, capturado pelo proprietário (2026-11-28): flags UP,RUNNING e `status: inactive`.
+    const IFC_EN0_WIFI_OFF: &str = include_str!("../fixtures/r85c-macos/ifconfig_en0_wifi_off.txt");
     const IFC_EN99_STDERR: &str = include_str!("../fixtures/r85c-macos/ifconfig_en99_inexistente.stderr.txt");
 
+    /// O `ExitStatus` real de um processo que saiu com `codigo`, na representação da plataforma.
     #[cfg(unix)]
-    fn corrida(codigo: i32, stdout: &str, stderr: &str) -> std::io::Result<std::process::Output> {
+    fn estado_de_saida(codigo: i32) -> std::process::ExitStatus {
         use std::os::unix::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(codigo << 8)
+    }
+    #[cfg(windows)]
+    fn estado_de_saida(codigo: i32) -> std::process::ExitStatus {
+        use std::os::windows::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(codigo as u32)
+    }
+
+    fn corrida(codigo: i32, stdout: &str, stderr: &str) -> std::io::Result<std::process::Output> {
         Ok(std::process::Output {
-            status: std::process::ExitStatus::from_raw(codigo << 8),
+            status: estado_de_saida(codigo),
             stdout: stdout.as_bytes().to_vec(),
             stderr: stderr.as_bytes().to_vec(),
         })
     }
 
-    #[cfg(unix)]
     #[test]
     fn r85c_a_networksetup_real_capturado() {
         assert_eq!(portas_da_corrida(corrida(0, NS_COM_WIFI, "")), Ok(NS_COM_WIFI.to_string()));
         assert_eq!(parse_macos_wifi_interfaces(NS_COM_WIFI), vec!["en0".to_string()], "a porta Wi-Fi real é en0");
         assert_eq!(parse_macos_wifi_interfaces(NS_SEM_WIFI), Vec::<String>::new());
-        // exit != 0 é ProbeFailed com o exit real (nunca a lista vazia = «sem WiFi»)
+        // exit != 0 é ProbeFailed com o exit real (nunca a lista vazia = «sem WiFi»); a mensagem leva o Display do
+        // próprio ExitStatus («exit status: 1» em unix, «exit code: 1» no Windows)
+        let exit_1 = format!("exit status {}", estado_de_saida(1));
         assert_eq!(portas_da_corrida(corrida(1, "", "erro")), Err(NetworkPolicyError::ProbeFailed {
-            probe: "networksetup -listallhardwareports", error: "exit status exit status: 1".into() }));
+            probe: "networksetup -listallhardwareports", error: exit_1.clone() }));
         // … mesmo que o stdout traga uma lista (o exit decide, não o stdout — A5 do falsificador R8.5c)
         assert_eq!(portas_da_corrida(corrida(1, NS_COM_WIFI, "")), Err(NetworkPolicyError::ProbeFailed {
-            probe: "networksetup -listallhardwareports", error: "exit status exit status: 1".into() }));
+            probe: "networksetup -listallhardwareports", error: exit_1 }));
         // não correu → ProbeFailed com o erro do SO
         let nao_correu = portas_da_corrida(Err(std::io::Error::new(std::io::ErrorKind::NotFound, "sem networksetup")));
         assert_eq!(nao_correu, Err(NetworkPolicyError::ProbeFailed {
             probe: "networksetup -listallhardwareports", error: "sem networksetup".into() }));
     }
 
-    #[cfg(unix)]
     #[test]
     fn r85c_a_ifconfig_real_capturado_ativa_inativa_inexistente() {
         assert_eq!(ifconfig_da_corrida(corrida(0, IFC_EN0_ATIVA, "")), Some((true, IFC_EN0_ATIVA.to_string())));
@@ -1452,9 +1467,16 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         let ativa = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")),
             |i| { assert_eq!(i, "en0"); ifconfig_da_corrida(corrida(0, IFC_EN0_ATIVA, "")) });
         assert_eq!(ativa, Err(NetworkPolicyError::WifiActive { interfaces: vec!["en0".into()] }));
-        let inativa = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")),
+        // WiFi desligado no en0 real: as flags dizem UP,RUNNING, mas quem decide é o `status: inactive` (adenda 1)
+        assert!(IFC_EN0_WIFI_OFF.contains("RUNNING") && IFC_EN0_WIFI_OFF.contains("status: inactive"), "pré-condição da captura");
+        assert_eq!(ifconfig_da_corrida(corrida(0, IFC_EN0_WIFI_OFF, "")), Some((true, IFC_EN0_WIFI_OFF.to_string())));
+        let wifi_off = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")),
+            |i| { assert_eq!(i, "en0"); ifconfig_da_corrida(corrida(0, IFC_EN0_WIFI_OFF, "")) });
+        assert_eq!(wifi_off, Ok(()), "en0 com o WiFi desligado (status: inactive) é Desligada, apesar de UP,RUNNING");
+        // caso à parte: o formato de OUTRA interface inativa (en1, Thunderbolt — não é WiFi) também lê `status: inactive`
+        let outra_inativa = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")),
             |_| ifconfig_da_corrida(corrida(0, IFC_INATIVA, "")));
-        assert_eq!(inativa, Ok(()));
+        assert_eq!(outra_inativa, Ok(()));
         let inexistente = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")),
             |_| ifconfig_da_corrida(corrida(1, "", IFC_EN99_STDERR)));
         assert_eq!(inexistente, Err(NetworkPolicyError::ProbeFailed {
@@ -1578,6 +1600,8 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
 
     /// O mapeamento sobre um DIRETÓRIO REAL, com o formato de /sys/class/net: diretório, symlink para diretório (como
     /// TODAS as interfaces reais do sysfs), ficheiro e symlink pendurado. Oráculo independente: `std::fs` + tabela à mão.
+    /// Só unix: dois dos quatro casos são symlinks, e sem eles o teste perde o objeto (accept v3 §6.2).
+    #[cfg(unix)]
     #[test]
     fn r85c_b_mapeamento_read_dir_sobre_diretorio_real() {
         let sys = Sysfs::novo(&[("eth0", false, false, Some("INTERFACE=eth0\n"), Some("up\n"))]);
@@ -1613,8 +1637,10 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         assert_eq!(probe_sysfs(&sys.0), Err(NetworkPolicyError::WifiActive { interfaces: vec!["wlan0".into()] }));
     }
 
-    /// Em TODAS as plataformas: um symlink para diretório conta como interface (no sysfs real, todas as interfaces são
-    /// symlinks para /sys/devices/…). Mata B5 (`symlink_metadata` em vez de `metadata`).
+    /// Em unix (macOS e Linux): um symlink para diretório conta como interface (no sysfs real, todas as interfaces são
+    /// symlinks para /sys/devices/…). Mata B5 (`symlink_metadata` em vez de `metadata`). O objeto é o symlink, por isso
+    /// o cfg(unix) vai no teste inteiro (accept v3 §6.2); o sysfs só existe em Linux.
+    #[cfg(unix)]
     #[test]
     fn r85c_b5_symlink_para_diretorio_e_interface() {
         let dev = Sysfs::novo(&[("wlp2s0", false, true, Some("INTERFACE=wlp2s0\n"), Some("up\n"))]);
