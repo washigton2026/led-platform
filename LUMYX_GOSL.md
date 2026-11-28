@@ -130,9 +130,9 @@ to its last-good state — do **not** fix it inline. Report three things:
 Then re-do the change cleanly. (An inline patch to a file that broke an invariant tends to
 leave the violation half-fixed; a full revert forces a correct re-implementation.)
 
-### `/changelog` — record the session in CLAUDE.md
-At the **end of every session**, append a dated entry to the `## Session changelog` section
-of `CLAUDE.md` with four parts:
+### `/changelog` — record the session in `docs/changelog.md`
+At the **end of every session**, add a dated entry at the top of [`docs/changelog.md`](./docs/changelog.md)
+(newest first; it left `CLAUDE.md` in the D2, 2026-11-28) with four parts:
 1. **Done** — what was built/changed this session.
 2. **Invariants verified** — which invariants/gates were checked, and how (which test/run).
 3. **Pending** — what was left open, and any known risk.
