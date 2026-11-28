@@ -44,7 +44,7 @@ cargo +nightly miri test -p led-triple   # lock-free unsafe under Miri (5 constr
 | `led-pixel-engine` | `Effect`s, HSV/gamma, render→send `Pipeline`, audio-reactive bridge, GPU-style compute kernels (`Plasma` + WGSL). **Re-exports `led-triple` as `triple`** (`pub use led_triple as triple`), so `crate::triple::…` still resolves — it no longer owns the buffer, and has **0 `unsafe` in production code**: the only `unsafe` in its `src/` is the test-only counting allocator of the TD-030 O5 (`reactive.rs`, under `#[cfg(all(test, not(loom), not(miri)))]`). `AudioShare` keeps its scalars in the crate's own sequence latch (`seqlock`, no `unsafe`); `arc-swap` left the workspace with TD-030 | led-pixel-engine |
 | `led-sequencer` | non-destructive `Timeline`/`Track`/`Clip`/keyframes + `TempoMap` beat-sync; **a `Timeline` is an `Effect`** | led-sequencer |
 | `led-audio` | Hann-windowed FFT, band energy, spectral-flux beat detection → `led-core::AudioFeatures` (Phase-1 contract) | led-audio |
-| `led-demo` *(bin)* | renders a show to `show.gif` (matrix + sequencer + Plasma + beat-sync); uses the `gif` crate | — |
+| `led-demo` *(bin)* | renders a show to `show.gif` (matrix + sequencer + Plasma + beat-sync); uses the `gif` crate. `show.gif` é **saída gerada, fora do git** (N1, 2026-11-28) | — |
 | `audio-core` | **leaf, outside this DAG** — CPAL capture → Hann window → rustfft → its own `AudioFeatures` v1.0 (lumyx-system-architect §3/§11), published via `tokio::sync::watch` | lumyx-system-architect |
 | `led-daemon-bin` | **NEW** — o **processo** (GS2): laço, pacer injetável, journal JSONL, loader `.lumyx`. Bin `led-daemon`. **Sem saída** — nenhum frame deixa o processo | — |
 | `led-daemon` | **NEW** — a superfície de transporte do engine (ADR-0023): `State` (8 estados), `Command`, `Event`, `ShowRuntime`. **Zero dependências** — nem `led-core`; o pré-voo chega como dado | — |
@@ -103,6 +103,9 @@ CI: **9 checks obrigatórios** na main (lidos pela API em 2026-11-28): `test (ub
 - New seam type or change → edit `led-core` in one place, update both sides + this file.
   (`audio-core`'s `AudioFeatures` is a separate, self-owned contract — see crate map.)
 - A new `unsafe` block must come with a test that exercises it (and Miri if concurrent).
+- **Não tocar / nunca commitar** (saídas geradas, todas no `.gitignore`): `show.gif`, `*.gif`, `*.lumyx`, `*.sig`,
+  `burnin-*.jsonl`, `show_report.json`, `show_drone.json`, `release/`. O `show.gif` esteve trackeado até ao N1
+  (2026-11-28, ROADMAP 0.5) e cada `~/lumyx-e2e.sh` regenerava-o — por isso a worktree nunca ficava limpa.
 - Ficheiro novo no `led-console-bin` entra nas `FONTES` do `surface_gate`, senão escapa a todos os gates do crate
   (TD-015).
 - Controlo negativo por variantes: cada variante no seu target, sha256 do binário distinto (KB-015).
