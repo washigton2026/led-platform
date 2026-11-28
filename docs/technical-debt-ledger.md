@@ -1975,7 +1975,18 @@ progress: |
   classificar_entradas); estruturais de probe_linux/probe_wifi/RAIZ_SYSFS; teste no /sys real do runner Linux; só
   diretórios são interfaces (`bonding_masters`). Residual declarado: rádio sem nenhum dos 4 sinais (TD-DRAFT
   2026-10-09, item da checklist de certificação física). Fecho SÓ com a ronda do falsificador limpa e por ordem.
-review_by: 2026-10-31
+  R8.5c v3 (accept v3 sha 03e620dd…4472 + adenda 1 sha 1f155136…9d55, aprovados pelo proprietário a 2026-11-28): o #47
+  passa a levar o R8.5c (não o R8.5b). Correção por classe do FALSE_GREEN do falsificador R8.5c e das 6 rondas do
+  verifier: adaptadores macOS «comando + função pura» com fixtures reais (incl. en0 com o WiFi desligado, capturado
+  pelo proprietário), mapeamento do read_dir, estruturais por AST (syn/quote só dev-deps), guarda real sem cfg(test)
+  em tests/wifi_guard_real.rs (também com ambiente limpo). Merge da main be329e5 (8874fc9); código de teste com o cfg
+  da sua plataforma, e o clippy de Windows -D warnings como detetor (aacce43). Falta: verifier ronda 7, falsificador,
+  ledger-keeper, medição Linux e a CI do #47 lida job a job.
+  LIMITE DECLARADO, classe (b) — sabotagem deliberada (R6-Th: desligar a guarda pelo nome da thread; R6-Um: detetar a
+  marca do processo-filho): nenhum teste corrido pelo cargo a exclui por princípio. Mitigação: review_required. O teste
+  do BINÁRIO entregue (fora do cargo, ambiente limpo, contra o oráculo) é um TD-DRAFT com accept próprio, depois do #47.
+review_required: "Mudanças a crates/led-hal/src/network_guard.rs exigem revisão do proprietário antes do merge (limite da classe (b), accept R8.5c v3 §4). Declarado, não imposto por ferramenta: sem CODEOWNERS (decisão do proprietário, 2026-11-28: o autor não aprova o próprio PR e a main tem enforce_admins)."
+review_by: 2026-12-12
 ```
 
 ---
