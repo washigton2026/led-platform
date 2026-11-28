@@ -1,7 +1,9 @@
 # LUMYX CI — porta os gates locais (build + test + clippy) para GitHub Actions.
 #
-# Alvos: Linux (output ao vivo) e macOS (autoria/referência) são BLOQUEANTES.
-# Windows é suporte (`continue-on-error`) e NÃO orienta a arquitetura (ADR-0013).
+# Alvos: Linux (output ao vivo), macOS (autoria/referência) e Windows são BLOQUEANTES.
+# Windows bloqueante desde o D11 (decisão do proprietário, 2026-11-25; accept
+# ~/lumyx-evidence/2026-11-28-d11/accept-v2.md): alvo suportado na CI, mas continua a NÃO orientar a
+# arquitetura (ADR-0013). Imagem FIXADA em `windows-2025`, pela mesma lógica do ubuntu e do macOS abaixo.
 #
 # Notas de evidência:
 # - `gpu` é feature opt-in (hardware-gated); a CI roda SEM ela (default features).
@@ -581,11 +583,10 @@ jobs:
           CARGO_TARGET_DIR_LOOM: target/loom
         run: scripts/gates/td030_loom_gate.sh
 
-  # ── Não-bloqueante: Windows é suportado, mas não conduz o design ─────────────
+  # ── Windows: bloqueante desde o D11; suportado, mas não conduz o design ─────
   windows:
-    name: windows (allow-failure)
-    runs-on: windows-latest
-    continue-on-error: true
+    name: test (windows-2025)
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v7
       - name: Rust stable + clippy
