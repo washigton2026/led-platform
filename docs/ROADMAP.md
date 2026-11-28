@@ -528,7 +528,7 @@ console), o comportamento do preview sem WebGPU, o F3 e a licença.
 | **Paridade de efeitos é trabalho longo e repetitivo** | alta | médio | o `ComputeKernel` já é o molde certo; cada efeito é aditivo e testável |
 | **Rig continua offline** | média | alto | tudo que era gateável sem hardware **já foi feito** — a fila G está pronta, só falta energia |
 | **O `compile` O(n²)** morde acima de 50k px | baixa | médio | TD-012 com gatilho e guarda falsificável que roda sempre |
-| **Windows nunca fica verde** | média | baixo | não-bloqueante por ADR-0013; não orienta o design |
+| **Windows nunca fica verde** | média | baixo | resolvido: 21 verdes lidos no log desde o #63; bloqueante desde o D11 (`test (windows-2025)`), sem orientar o design (ADR-0013) |
 
 ---
 
