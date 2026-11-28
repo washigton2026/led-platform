@@ -44,7 +44,7 @@ cargo +nightly miri test -p led-triple   # lock-free unsafe under Miri (5 constr
 | `led-pixel-engine` | `Effect`s, HSV/gamma, render→send `Pipeline`, audio-reactive bridge, GPU-style compute kernels (`Plasma` + WGSL). **Re-exports `led-triple` as `triple`** (`pub use led_triple as triple`), so `crate::triple::…` still resolves — it no longer owns the buffer, and has **0 `unsafe` in production code**: the only `unsafe` in its `src/` is the test-only counting allocator of the TD-030 O5 (`reactive.rs`, under `#[cfg(all(test, not(loom), not(miri)))]`). `AudioShare` keeps its scalars in the crate's own sequence latch (`seqlock`, no `unsafe`); `arc-swap` left the workspace with TD-030 | led-pixel-engine |
 | `led-sequencer` | non-destructive `Timeline`/`Track`/`Clip`/keyframes + `TempoMap` beat-sync; **a `Timeline` is an `Effect`** | led-sequencer |
 | `led-audio` | Hann-windowed FFT, band energy, spectral-flux beat detection → `led-core::AudioFeatures` (Phase-1 contract) | led-audio |
-| `led-demo` *(bin)* | renders a show to `show.gif` (matrix + sequencer + Plasma + beat-sync); uses the `gif` crate | — |
+| `led-demo` *(bin)* | renders a show to `show.gif` (matrix + sequencer + Plasma + beat-sync); uses the `gif` crate. `show.gif` é **saída gerada, fora do git** (N1, 2026-11-28) | — |
 | `audio-core` | **leaf, outside this DAG** — CPAL capture → Hann window → rustfft → its own `AudioFeatures` v1.0 (lumyx-system-architect §3/§11), published via `tokio::sync::watch` | lumyx-system-architect |
 | `led-daemon-bin` | **NEW** — o **processo** (GS2): laço, pacer injetável, journal JSONL, loader `.lumyx`. Bin `led-daemon`. **Sem saída** — nenhum frame deixa o processo | — |
 | `led-daemon` | **NEW** — a superfície de transporte do engine (ADR-0023): `State` (8 estados), `Command`, `Event`, `ShowRuntime`. **Zero dependências** — nem `led-core`; o pré-voo chega como dado | — |
@@ -126,7 +126,7 @@ Governance: `scripts/audit_gate.py` (KB-012) — medido localmente sobre a árvo
 | `led-hardware-profile` | **NEW** — design-time capability descriptor (ADR-0018): schema, validator, `const` preset table, `HardwareRegistry`, compile → `CompiledLayout` + `DriverConfig`. **+`Transport` (GS4.3): MTU declarado, fragmentação DERIVADA dele.** **+FASE C (ADR-0030): `Capabilities.ports` — uma contagem, não um limite — e `reparticao`, o DONO ÚNICO da aritmética de repartição (§6). `compile_layout` alinha cada porta numa fronteira de universo (§4-bis).** Leaf: depends only on `led-core` |
 | `led-daemon` | **NEW** — máquina de estados do transporte (ADR-0023, contrato **congelado** na GS1.6). Matriz exaustiva 8×10 = 80 pares; `PositionChanged` carrega `cause`; `Transitioned` só quando o estado muda; `no_show_loaded` por guarda única |
 | `led-daemon-bin` | **NEW** — processo daemon (GS2) + **IPC UDS owner-only (GS3)** + **camada de saída (GS4.1/4.2)**: `OutputManager` (DDP/Art-Net/sACN), `FrameSource` e `Stage` — **ligados ao laço**, com pré-voo real (WifiBlockGuard + ArtPoll) e heartbeat conduzido pelo tick. Protocolo v1, `ledctl`, um só aplicador. Carrega `.lumyx` em **fluxo**, tica em cadência absoluta, emite JSONL, encerra limpo. Pacer injetável ⇒ laço testável sem relógio de parede. **+FASE C (ADR-0030 §8): os três protocolos pedem o endereçamento ao `led-hardware-profile` — Art-Net e sACN deixaram de usar `linear_assignments`, e o `170`/`× 3` escritos à mão saíram do caminho do daemon (TD-019)** |
-| `led-demo` | show.gif renderer |
+| `led-demo` | show.gif renderer (o `show.gif` não é versionado — `.gitignore`) |
 
 **TD-004 CLOSED** (2026-06-26): wgpu 22.1.0 — Metal headless no longer hangs. Real GPU executor implemented (`crates/led-pixel-engine/src/gpu_executor.rs`): `GpuContext::try_init()` + `GpuPlasmaExecutor` (pre-allocated buffers, per-frame dispatch, readback). 3 GPU tests pass (init_does_not_hang, parity_with_cpu, deterministic). Paridade CPU/GPU validada com tolerance ≤ 1 LSB per channel.
 
@@ -139,6 +139,9 @@ Governance: `scripts/audit_gate.py` (KB-012) — medido localmente sobre a árvo
 - New seam type or change → edit `led-core` in one place, update both sides + this file.
   (`audio-core`'s `AudioFeatures` is a separate, self-owned contract — see crate map.)
 - A new `unsafe` block must come with a test that exercises it (and Miri if concurrent).
+- **Não tocar / nunca commitar** (saídas geradas, todas no `.gitignore`): `show.gif`, `*.gif`, `*.lumyx`, `*.sig`,
+  `burnin-*.jsonl`, `show_report.json`, `show_drone.json`, `release/`. O `show.gif` esteve trackeado até ao N1
+  (2026-11-28, ROADMAP 0.5) e cada `~/lumyx-e2e.sh` regenerava-o — por isso a worktree nunca ficava limpa.
 
 ## Session changelog
 
@@ -148,6 +151,20 @@ Newest first. One entry per session (`/changelog`): Done · Invariants verified 
 > estão registradas como ADRs em [`docs/adr/`](./docs/adr/README.md) no formato
 > MADR. Uma decisão nova de peso ganha um ADR; correções e features aditivas
 > continuam aqui no changelog.
+
+### 2026-11-28 — N1: `show.gif` sai do git (ROADMAP 0.5)
+
+**Done.** `git rm --cached show.gif` (o ficheiro fica no disco); `show.gif` nomeado no `.gitignore` (o `*.gif` já o
+cobria, mas não ignora um ficheiro trackeado) e na lista «não tocar» das Conventions. Decisão do proprietário de
+2026-11-25, que substitui o _restore_ de 2026-10-04.
+
+**Invariants verified.** `git status --porcelain` igual antes e depois de um `~/lumyx-e2e.sh` completo contra a
+worktree do ramo (o `show.gif` foi regenerado e ficou ignorado); evidência em `~/lumyx-evidence/2026-11-28-d2/showgif/`.
+Nenhum código tocado. audit_gate 0 Critical, gate suite 36/36, hook 4/4.
+
+**Pending.** O e2e saiu com **exit 1**: `P10d: ObservabilityReport missing or invalid` — numa worktree nova não havia
+`show_report.json` depois do P10 (`cargo run -p led-demo … | grep -q`), e o `led-demo` sozinho escreve-o (exit 0). Em
+`~/led-platform` o P10d lê um `show_report.json` de 2026-07-11. Achado sem TD ainda; o N1 não o toca.
 
 ### 2026-11-27 — TD-038: barreira de arranque nos testes de concorrência do led-pixel-engine (pending-verification)
 
