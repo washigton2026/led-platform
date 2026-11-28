@@ -2414,3 +2414,44 @@ pending_gate: |
   3. PR mergeado na main, com a CI da main lida job a job.
 review_by: 2026-12-31
 ```
+
+---
+
+## TD-039 — A P10d do e2e aceita um `show_report.json` antigo, e numa árvore nova falha
+
+```yaml
+td_id:     TD-039
+title:     "A P10d do ~/lumyx-e2e.sh só verifica que $LED_PLATFORM/show_report.json existe e é JSON: aceita um ficheiro de uma passagem antiga (falso verde, KB-012), e numa árvore nova falha porque o ficheiro não aparece depois do P10 (hipótese: SIGPIPE do grep -q, KB-013b)"
+severity:  Medium
+status:    open
+origin:    "Achado no N1 (2026-11-28): e2e completo contra uma worktree nova de chore/show-gif-fora-do-git (1d2170f) → exit 1, «❌ FAIL P10d: ObservabilityReport missing or invalid». Repetido sobre a main 6142c02 numa worktree nova, com o mesmo método: a mesma falha, logo pré-existente. TD-DRAFT em ~/lumyx-evidence/2026-11-28-d2/e2e-baseline/TD-DRAFT-e2e-P10d.md."
+source_files: crates/led-demo/src/main.rs, scripts/gates/lumyx-e2e.sh
+context: |
+  P10  (~/lumyx-e2e.sh:423): `cargo run -p led-demo --release 2>&1 | grep -q "Replay verified"`.
+  P10d (~/lumyx-e2e.sh:451-458): `[ -f "$LED_PLATFORM/show_report.json" ]` + json.load. Não verifica que o
+  ficheiro é desta passagem.
+  Medido em 2026-11-28 (~/lumyx-evidence/2026-11-28-d2/e2e-baseline/TABELA.txt):
+    - e2e numa worktree nova, em 1d2170f e em 6142c02: P10 PASS, P10d FAIL, exit 1, Failures 1 nos dois;
+      no fim havia show.gif, show.lumyx e show_drone.json, mas não show_report.json;
+    - a forma do P10 corrida isolada na mesma worktree: show_report.json escrito 5/5; sem pipe: escrito, exit 0;
+    - ~/led-platform/show_report.json tem data 2026-07-11 04:24: com LED_PLATFORM=~/led-platform, a P10d lê-o.
+  Hipótese (NÃO provada, nem reproduzida de forma determinística), classe KB-013(b): o grep -q sai no 1.º
+  match e fecha o pipe. O println! seguinte do led-demo (main.rs:278) corre depois de escrito o
+  show_drone.json (:277) e antes do show_report.json (:291). Com o pipe fechado entra em pânico por EPIPE, e o
+  exit do cargo fica escondido pelo `if … | grep -q`. O padrão de ficheiros do e2e (drone sim, report não)
+  é compatível com isto.
+  O ~/lumyx-e2e.sh (fora do repo) e o scripts/gates/lumyx-e2e.sh (no repo, aqui em source_files) diferem
+  (cmp: linha 44); a P10 e a P10d estão nos dois (no repo: scripts/gates/lumyx-e2e.sh:462 e :489-497).
+impact: |
+  Na árvore habitual (~/led-platform) a P10d pode dar VERDE sem que o led-demo desta passagem tenha escrito o
+  relatório: falso verde (KB-012), porque o gate não prova a propriedade que nomeia. Numa árvore nova dá
+  falso vermelho. Medium: o e2e não corre na CI, e o relatório não está no caminho do show ao vivo.
+required_fix: |
+  (a) a P10d só aceita um show_report.json desta passagem: apagado antes do P10, ou mtime posterior ao início;
+  (b) o P10 sem pipe (saída para ficheiro, exit do cargo lido, grep depois; KB-013);
+  (c) as duas cópias do e2e passam a ser uma, ou a diferença fica justificada.
+falsification_required: |
+  Com um show_report.json antigo presente e o led-demo impedido de o escrever, a P10d tem de ficar VERMELHA.
+  Numa worktree nova, sem ficheiro prévio, a P10d tem de ficar VERDE.
+review_by: 2026-12-31
+```

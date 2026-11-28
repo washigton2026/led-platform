@@ -5,7 +5,7 @@ Record): contexto → decisão → consequências → alternativas rejeitadas.
 
 Estes ADRs são **retroativos** (2026-07-12): as decisões já haviam sido tomadas
 e vividas no código; aqui o "porquê" foi extraído das fontes primárias —
-`CLAUDE.md` (Session changelog), `LUMYX_GOSL.md` e `docs/knowledge-base.md` — e
+`CLAUDE.md` (Session changelog, hoje em [`docs/changelog.md`](../changelog.md)), `LUMYX_GOSL.md` e `docs/knowledge-base.md` — e
 não inventado. A data de cada ADR é a data original aproximada da decisão,
 recuperada do changelog.
 

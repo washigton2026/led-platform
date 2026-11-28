@@ -248,3 +248,28 @@ rule: |
 first_seen:   2026-07-09
 status:       permanent
 ```
+
+## KB-015 — Variantes de controlo negativo com target partilhado: o mesmo binário N vezes
+
+```yaml
+id: KB-015
+title: Mutações compiladas num CARGO_TARGET_DIR partilhado reutilizam o binário — o controlo negativo fica vazio
+symptom: |
+  N variantes (linha de base + mutações) dão o MESMO resultado, ou o mesmo sha256 de binário,
+  e a mutação «não mata nada». Parece um teste fraco; é a mutação que nunca foi compilada.
+occurrences: |
+  1) 2026-11-26, DR-6 (`miri (seqlock)`): ronda 1 inválida — o cargo reutilizou o binário da linha de
+     base e as mutações não recompilaram (~/lumyx-evidence/2026-11-26-dr6-miri-seqlock/negctl/run.sh:25,
+     INVALIDA-ronda1-target-partilhado/LEIA.txt).
+  2) 2026-11-27, TD-038: a 1.ª compilação das 5 variantes deu o MESMO binário nas 5; descartada
+     (docs/evidence/td-038-barreira-de-arranque-2026-11-27.md:66-68, bins-invalido-reaproveitado.txt).
+root_cause: |
+  Cópias por `git archive` partilham o target; o fingerprint do cargo (mtime/caminho) não vê a
+  mutação como mudança, e o binário antigo corre outra vez.
+rule: |
+  Cada variante compila no SEU target (CARGO_TARGET_DIR próprio, ou `cargo clean -p <crate>` + `touch`
+  entre variantes — R5.8 da skill Gauntlet; .claude/agents/lumyx-falsifier.md:7). O sha256 do binário
+  de cada variante é registado e TEM de ser distinto; binários iguais invalidam a ronda.
+first_seen:   2026-11-26
+status:       permanent
+```
