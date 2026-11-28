@@ -196,14 +196,34 @@ alias:     TD-010 (registrado em 2026-06-18 antes de reconciliação)
 title:     "AudioShare scalars() adquiria lock no render hot-path por frame; atomics violavam coerência"
 severity:  High
 status:    closed
-closed_on: 2026-06-19 (commit 94c42e4 — ArcSwap)
+first_closed_on: 2026-06-19 (commit 94c42e4 — ArcSwap)
+reopened_on: 2026-10-11
+closed_on: 2026-11-26
+closed_by: "Decisao do proprietario (2026-11-26): fecha com o TD-030 e com a mesma evidencia (docs/evidence/td-030-fecho-2026-11-26.md). Medicao de fecho N=3000 (PR #65 [MEDICAO], run 45738144174): o seqlock de fix/td-030-seqlock (7aeec49, PR #56) da 0/3000 violacoes em ubuntu-24.04 x86_64, macos-26 arm64 e ubuntu-24.04-arm aarch64. Fecha COM OS MESMOS DESVIOS do TD-030 (ver desvios_fecho): o criterio do accept v3 NAO foi cumprido."
+evidence_ref: docs/evidence/td-030-fecho-2026-11-27.md
+required_test: audioshare_scalars_beat_timestamp_coherent_under_concurrency
+source_files: crates/led-pixel-engine/src/reactive.rs, crates/led-pixel-engine/src/seqlock.rs, crates/led-pixel-engine/tests/td030_estrutural.rs, crates/led-pixel-engine/tests/no_alloc_reativo.rs
+fix_substituido: |
+  ArcSwap -> seqlock. O fix do primeiro fecho (ArcSwap<AudioScalars>, arc-swap 1.9.1; campos fix_original e
+  verified_original abaixo, mantidos como historico) foi substituido pelo latch de sequencia proprio do TD-030
+  (crates/led-pixel-engine/src/seqlock.rs, sem unsafe); o arc-swap saiu do workspace. Referencia cruzada: TD-030
+  (required_fix_v2/v3, measured, negative_control, desvios_fecho).
+reopen_reason: |
+  REABERTO (ordem F, 1a): o fecho assentou em «ArcSwap = 0 violações» medido numa execução ISOLADA do teste de
+  coerência (evidence_ref abaixo: 1 passed, 45 filtered out). O TD-030 contradiz essa evidência: com outros testes em
+  paralelo, o ArcSwap (arc-swap 1.9.1) devolve snapshots de OUTRA instância de AudioShare — macOS x86_64 local 14/3000,
+  macos-26 arm64 14/1000; a reprodução mínima só com o arc-swap reproduz (macos-26 arm64 29/1000). A metade
+  RT-LOCK-RENDER-001 (sem lock no render) continua verdadeira; a metade «coerente» não. Fecha de novo com o TD-030
+  (latch de sequência, src/seqlock.rs), com a evidência dele e por ordem do operador.
 history: |
   Commit f6c496c: Mutex → RwLock (melhoria parcial — ainda bloqueante, coerente).
   Commit 60afc4a: RwLock → 7 AtomicU32/U64/Bool — lock-free mas INCOERENTE
     (beat e timestamp_ms podiam vir de publishes diferentes, quebrando BeatFlash).
   Commit 57f7722: volta para RwLock<AudioScalars> — coerente mas lock ainda presente.
   Commit final: ArcSwap<AudioScalars> — lock-free E coerente. Ambas as propriedades.
-fix: |
+  (2026-10-11: a coerencia do ArcSwap foi desmentida pelo TD-030; 2026-11-26: substituido pelo seqlock.)
+fix_original: |
+  HISTORICO (substituido, ver fix_substituido).
   led-pixel-engine/src/reactive.rs + Cargo.toml: dep arc-swap = "1" adicionada.
 
   AudioShare:
@@ -218,7 +238,8 @@ fix: |
 reproduce: |
   grep -n 'read()\|write()\|lock()\|borrow()' crates/led-pixel-engine/src/reactive.rs
   → ZERO dentro de scalars(). Só spectrum.write() e spectrum.read() fora do render path.
-verified: |
+verified_original: |
+  HISTORICO (primeiro fecho, ArcSwap; a evidencia era docs/evidence/td-002-arcswap.txt).
   49 led-pixel-engine tests pass incluindo:
     - audioshare_concurrent_publish_read_no_deadlock (8 threads)
     - audioshare_scalars_beat_timestamp_coherent_under_concurrency (10k frames,
@@ -229,12 +250,18 @@ verified: |
     runner). Zero unsafe em reactive.rs — arc-swap encapsula o seu próprio unsafe.
     triple.rs (o único unsafe em led-pixel-engine) permanece Miri-clean (24 seeds, prev).
   KB-011 criado: regra permanente "AudioFeatures cross-thread = snapshot coerente inteiro".
-evidence_ref:     docs/evidence/td-002-arcswap.txt
 negative_control: |
-  Para RT-LOCK-RENDER-001: grep -n 'read()\|lock()' reactive.rs dentro de scalars()
-  deve retornar ZERO linhas. Qualquer linha retornada REPROVA (detector regride).
-  Para coerência: com per-field atomics, audioshare_scalars_beat_timestamp_coherent_under_concurrency
-  retornaria ~5000 violações em 10k frames. ArcSwap = 0 violações. Teste reprova se > 0.
+  O mesmo do TD-030 (evidence_ref, sec. 3): NEG-1 — o ArcSwap pre-correcao (28be05e), intercalado com o seqlock na
+  medicao de fecho, da 68/3000 iteracoes com violacao em macos-26 arm64 (run 45738144174, job 139636284296), onde o
+  seqlock da 0/3000. NEG-2 — as mutacoes M01, M02, M03, M05, M06, M07, M09 do protocolo do seqlock sao mortas pelo
+  loom (run 44972169387, job 137054117026: «7 canarios mortos»).
+  Historico (primeiro fecho): com per-field atomics o teste de coerencia dava ~5000 violacoes em 10k frames.
+desvios_fecho: |
+  Os mesmos do TD-030, aprovados pelo proprietario a 2026-11-26; o criterio do accept v3 NAO foi cumprido.
+  (a) Sobreviventes que ficam como divida de forca dos testes: M04 (provavelmente equivalente, a confirmar) e
+  S02, S03, S04 — evasões deliberadas ao oráculo estrutural O4; o reforço desse oráculo é decisão pendente.
+  (b) DR-6 incompleto: o loom corre na CI mas nao e check obrigatorio da main; o Miri do seqlock nao esta na CI.
+  Detalhe no evidence_ref, sec. 4.
 ```
 
 ---
@@ -1183,13 +1210,135 @@ review_by: "antes de qualquer trabalho que dependa de sincronizacao multi-no (ne
 td_id:     TD-021
 title:     "`limits.rs` deriva `MAX_BODY` e `BACKOFF_MAX` de `led_daemon_bin::server`, que so existe em unix (IPC sobre UDS) — E0433 no Windows"
 severity:  Medium
-status:    open
+status:    closed
+closed_on: 2026-11-25
+closed_by: "PR #63 (fix/td-021-windows-consts, head 331914e), mergeado na main por squash em 6ce4ade. CI do #63 lida no log, job a job: run 45631768474 (331914e), job windows (allow-failure) 139266575158 — build sem erros, `cargo test --workspace --locked --no-fail-fast` 107 binários · 1078 passed; 0 failed; 9 ignored, clippy -D warnings sem erros; os 6 obrigatórios verdes no mesmo run (ubuntu-24.04 1186/0/9, macos-26 1190/0/9, miri, debt gate, gate suite, contrato TS)."
+evidence_ref: docs/evidence/td-021-windows-2026-11-25.md
+required_test: generate_produces_distinct_working_identities
+source_files: crates/led-daemon-bin/src/limits.rs, crates/led-console-bin/src/limits.rs, crates/led-show-recorder/src/signing.rs
+negative_control: |
+  O mesmo job windows (allow-failure) vermelho antes de cada camada da correção, lido no log job a job:
+  camada 1 — run 44972169387, job 137054117029 (7aeec49): 3x error[E0433] «cannot find `server` in
+  `led_daemon_bin`» em led-console-bin/src/limits.rs:8, :36, :47.
+  camada 2 — run 45276720871, job 138050310955 (f574ca2): o_typescript_versionado_e_exatamente_o_gerado
+  (CRLF no checkout, sem .gitattributes).
+  camada 3 — run 45278965537, job 138058062748 (683cda4): um_no_em_falha_nao_derruba_os_outros_e_a_perda_e_atribuida
+  (nó morto 127.0.0.1:1 sem erro no send UDP do Windows).
+  camada 4 — run 45512667325, job 138864078249 (09e8cd6, --no-fail-fast): o required_test
+  `generate_produces_distinct_working_identities` FAILED em signing.rs:366 com «os entropy: Os { code: 3,
+  kind: NotFound }» (62 passed; 1 failed), mesma imagem windows-2025-vs2026 e rustc 1.100.0 do verde.
+  Controlos locais da correção B (M1, M2, N1, N2, N3/N3b, CRLF), todos vermelhos: registados pelo
+  operador em ~/lumyx-evidence/2026-11-22-td021/ciclo6/. Excertos no evidence_ref, secção 2.
+# As fugas E1–E4 e o falso vermelho F1 (Gauntlet ronda 3 da correção B) passaram para o TD-035 (open),
+# para continuarem vigiadas pelo audit_gate depois deste fecho.
+fix_ref:   "branch fix/td-021-windows-consts (2026-11-22/23): modulo `led_daemon_bin::limits` SEM cfg, com MAX_LINE e REPLY_TIMEOUT; `server` reexporta-os (`pub use crate::limits::{MAX_LINE, REPLY_TIMEOUT}`), portanto `server::MAX_LINE` continua a ser o MESMO objeto; `led-console-bin/src/limits.rs` deriva de `limits::*`. Valores inalterados (64 KiB, 5 s). Evidencia em ~/lumyx-evidence/2026-11-22-td021/."
+pending_gate: |
+  2.a CAMADA (2026-11-23, decisao do CIO): fora de unix, `led-daemon` (exit 2, o mesmo da
+  recusa do `led-console`) e `ledctl` (exit 3 = «nao consigo falar com o socket», tabela
+  SAIDA do ledctl) RECUSAM arrancar: «requer unix (canal de controlo UDS, ADR-0014)». Zero
+  funcionalidade nova no Windows. `AJUDA` do led-console e o import de `SystemPacer` em
+  tests/e2e_output.rs levam `#[cfg(unix)]` (sem `allow`). Medido em x86_64-pc-windows-gnu:
+  `cargo check` e `cargo clippy -D warnings`, `--workspace --all-targets` -> exit 0, 0 erros,
+  0 avisos (~/lumyx-evidence/2026-11-22-td021/camada2/win-*-2.log). Unix: led-daemon-bin +
+  led-console-bin 330 passed / 0 failed (= baseline bc01fd6), clippy -D warnings exit 0.
+  CRITERIO DE FECHO: o job `windows (allow-failure)` VERDE na CI, lido no log (nao no
+  icone), num run da branch do fix. NAO fecha antes disso. Prazo de verificacao:
+  2026-12-07 — passado esse dia sem o job lido verde, o TD volta a ser decisao do operador.
+  O gnu NAO e o msvc do runner: o verde local e necessario, nao suficiente.
+  3.a CAMADA (2026-11-23) — 2.a FALHA DO JOB, lida no log: run 45276720871, job
+  138050310955 (sha f574ca2). O workspace COMPILA em msvc (as camadas 1 e 2 confirmadas no
+  runner); falha o teste `o_typescript_versionado_e_exatamente_o_gerado`
+  (led-console-bin/tests/contract_gate.rs): o checkout do runner tem core.autocrlf, o repo
+  nao tinha .gitattributes, e o `include_str!` do .ts versionado leva CRLF enquanto o gerador
+  emite LF. Nao e divergencia de conteudo. O diagnostico apontava a «linha 1», o que escondia
+  a causa (`.lines()` ignora o \r e o `unwrap_or(0)` caia na linha 1).
+  CORRECAO: (a) `.gitattributes` na raiz: `crates/led-console-bin/contract/*.ts text eol=lf`;
+  (b) o diagnostico desse teste diz «a diferenca esta so nos fins de linha (CRLF vs LF)» quando
+  todas as linhas coincidem por `.lines()`. A comparacao `gerado != TS_VERSIONADO` NAO mudou —
+  o gate continua byte a byte. Controlo negativo [VERIFICADO]: .ts convertido para CRLF
+  (278 linhas) -> o teste reprova com a mensagem nova (15 passed; 1 failed, exit 101);
+  restaurado, `git diff --exit-code` 0 (~/lumyx-evidence/2026-11-22-td021/ciclo4/).
+  Os restantes testes do job windows depois deste: NOT_MEASURED ate ao proximo run.
+  3.a FALHA DO JOB (2026-11-24), lida no log: run 45278965537, job 138058062748 (sha
+  683cda4; o run diz `success` so porque o job e continue-on-error). O contract_gate ja
+  nao aparece como falha. Reprova `output::tests::um_no_em_falha_nao_derruba_os_outros_e_a_perda_e_atribuida`
+  (led-daemon-bin lib, output.rs:1072): «a condicao de no morto NAO foi estabelecida em
+  392091 envios: o alvo 1 (127.0.0.1:1) nunca acusou erro» — estado
+  [(…:57083, 392091, 0), (127.0.0.1:1, 392091, 0), (…:57085, 392091, 0)]. Binario
+  `led-daemon-bin` lib: 104 passed; 1 failed. A guarda de premissa do C0 (2026-08-17)
+  funcionou: no Windows o ICMP port-unreachable nao chega ao `send` como erro, e o teste
+  reprova em vez de passar vacuamente. A tabela de portabilidade do C0 media Ubuntu e
+  macOS, nunca Windows. NAO corrigido neste ciclo (a correcao e decisao: tecnica de no
+  morto para Windows ou gate de plataforma no teste). Medida desta ronda, so no job
+  windows do ci.yml: `cargo test --workspace --locked --no-fail-fast`, para o proximo run
+  listar TODAS as falhas Windows (o cargo parava no primeiro binario a reprovar; os
+  binarios a seguir ao led-daemon-bin lib = NOT_MEASURED neste run). Log:
+  ~/lumyx-evidence/2026-11-22-td021/ciclo5/job-138058062748-failed.log.
+  4.a FALHA DO JOB (2026-11-24), lida no log com --no-fail-fast: run 45512667325, job
+  138864078249 (sha 09e8cd6): 105 binarios ok, 2 FAILED. Corrigidas neste ciclo (ciclo6):
+  (A) `output::tests::um_no_em_falha_nao_derruba_os_outros_e_a_perda_e_atribuida`
+  (led-daemon-bin, output.rs): passa a `#[cfg(unix)]`, com os 2 helpers (`ALVO_MORTO`,
+  `enviar_ate_o_no_morrer`), cujo unico consumidor e esse teste. Decisao do CIO: a premissa
+  do no morto (C0) so foi medida em Ubuntu/macOS e o led-daemon recusa arrancar fora de
+  unix (f574ca2). PERDA DE COBERTURA REGISTADA: o isolamento por no (ADR-0029 §5) NAO e
+  exercitado no Windows. Os irmaos em tests/e2e_output.rs e tests/estado_por_alvo.rs ja
+  eram so-unix. Logica de producao intocada.
+  (B) `signing::tests::generate_produces_distinct_working_identities` (led-show-recorder):
+  DEFEITO DE PRODUCAO — `ShowSigner::generate()` lia `/dev/urandom`, que nao existe no
+  Windows. Passa a `getrandom::fill` (dep directa getrandom 0.3, feature `std`; o lock so
+  ganha a aresta, 0.3.4 ja la estava). Assinatura publica inalterada, sem fallback. Accept
+  N3 + emenda com modelo de ameaca: ~/lumyx-evidence/2026-11-22-td021/ciclo6/accept-B.md.
+  Testes novos: `from_seed_depende_de_cada_byte_da_semente`,
+  `getrandom_usa_o_backend_por_omissao` (check-cfg no [lints.rust] do crate),
+  `generate_usa_getrandom_e_nao_ha_cfg_em_producao` (normaliza CRLF — F2 da ronda 3).
+  Controlos negativos [VERIFICADOS], todos reprovam: M1 semente a zeros · M2 volta o
+  /dev/urandom · N1 from_seed zera seed[4..] · N2 RUSTFLAGS --cfg getrandom_backend="rdrand"
+  · N3/N3b atributo cfg em producao · ficheiro em CRLF sem a normalizacao. N4 (`? ;`) passa.
+  Gauntlet: 3 rondas N3; a 3.a nao fechou e o CIO escolheu commit com divida (opcao 3).
+  DIVIDA ABERTA (fugas DENTRO do modelo de ameaca, confirmadas por mutacao executada pelo
+  falsifier, ~/lumyx-evidence/2026-11-22-td021/ciclo6/falsifier-r3/E*.log, F1.log — os 15
+  testes do crate ficam verdes em cada uma):
+    E1 `getrandom::fill(&mut seed[..16])?` — so 128 bits da semente vem do SO.
+    E2 `if getrandom::fill(&mut seed).is_err() { seed[..16] = <relogio> }` — fallback ao relogio.
+    E3 `let _ = getrandom::fill(&mut seed);` — erro engolido, semente a zeros em silencio.
+    E4 `getrandom::fill(&mut seed)?` seguido de `seed[..16]` sobrescrito com o relogio.
+    F1 (falso vermelho) `use getrandom::fill;` + `fill(&mut seed)?` reprova o teste estrutural.
+  Fora do modelo (revisao do PR + security-guardian, nao testes): generate() isco sob
+  cfg(test), corpo isco em comentario, modulo local/alias chamado getrandom.
+  NOT_MEASURED: caminho de erro do getrandom (sem ponto de injeccao); Windows msvc ate ao
+  proximo run do job windows lido no log. Status continua pending-verification.
+  FECHO (2026-11-25): run 45631768474, job 139266575158 (331914e) — o job windows VERDE, lido
+  no log: build sem erros, 107 binarios 1078 passed / 0 failed / 9 ignored, clippy sem erros.
+  PR #63 mergeado em 6ce4ade. E1–E4 e F1 movidos para o TD-035.
+  HISTORICO (1.a camada, bc01fd6), mantido como registo:
+  Controlo negativo ja registado: run 44972169387 (sha 7aeec49), job 137054117029 =
+  failure com 3x error[E0433] «cannot find `server` in `led_daemon_bin`» em
+  crates\led-console-bin\src\limits.rs:8, :36, :47 — «could not compile `led-console-bin`
+  (lib) due to 3 previous errors». O verde e o mesmo job depois do fix.
+  RISCO CONHECIDO para este criterio [INFERIDO, medido em x86_64-pc-windows-gnu e nao em
+  msvc]: `cargo check --workspace --all-targets --target x86_64-pc-windows-gnu --keep-going`
+  sobre a arvore do fix compila o `led-console-bin` (0 erros) mas deixa 4 erros distintos no
+  `led-daemon-bin`, que o job windows (`cargo build --workspace --all-targets`) vai
+  encontrar a seguir, porque o run 44972169387 parou no primeiro crate:
+    - bin `led-daemon` (src/main.rs:236-245): E0433 `ControlPlane`, E0433 `Server`
+      (re-export `#[cfg(unix)]` em lib.rs:50), E0425 `run::run_with_control` (run.rs:477);
+    - bin `ledctl` (src/bin/ledctl.rs): E0601 sem `main` — o ficheiro e `#![cfg(unix)]`.
+  Mais 1 aviso `dead_code` (`AJUDA`, led-console-bin/src/main.rs:32) que o passo
+  `clippy -D warnings` do job tornaria erro. Sao a raiz ADR-0014 (UDS) descrita abaixo, nao
+  este fix — e nao foram corrigidos aqui (fora do accept). Log:
+  ~/lumyx-evidence/2026-11-22-td021/wincheck-keepgoing.log.
 origin:    "Observado no job `windows (allow-failure)` do PR #5, run 34683654404 (SHA 51d8241, 2026-09-12). NAO e regressao desse PR — ver PROVA DE ALHEAMENTO."
 context: |
   SINTOMA, lido do log da CI e nao inferido:
 
       error[E0433]: cannot find `server` in `led_daemon_bin`
       crates/led-console-bin/src/limits.rs:8, :36, :47
+
+  CAUSA (corrigida em 2026-11-23): o console derivava `MAX_BODY`, `BACKOFF_MAX` e
+  `http_timeout()` de `led_daemon_bin::server::{MAX_LINE, REPLY_TIMEOUT}`, e o modulo
+  `server` e `#[cfg(unix)]`. As constantes nao sao IPC sobre UDS — sao limites — mas viviam
+  dentro do modulo que o e. Fix: modulo `limits` sem cfg; o `server` reexporta.
+  O texto abaixo e o diagnostico original (2026-09-12), mantido como registo.
 
   CAUSA, lida no codigo. `crates/led-daemon-bin/src/lib.rs:37-38`:
 
@@ -1263,7 +1412,13 @@ context: |
   estes limites sejam **derivados** do daemon, *«nunca reescritos»* — o proprio gate
   `os_limites_sao_os_do_gs3_e_nao_copias` existe para impedir uma segunda copia. Qualquer
   saida tem de preservar isso.
-review_by: "antes de abrir trabalho no G5 (determinismo Linux/Windows) ou no D8 (empacotamento desktop) — o que vier primeiro. Nao bloqueia nada antes disso."
+  PRESERVADO pelo fix de 2026-11-23: nenhuma copia; o gate passou a comparar com
+  `led_daemon_bin::limits::*` (o caminho que tambem compila em Windows), e a identidade
+  com `server::*` e dada pelo `pub use`. Desvio do accept registado em
+  ~/lumyx-evidence/2026-11-22-td021/accept.md.
+# review_by retirado em 2026-11-23: era texto («antes de abrir trabalho no G5 ou no D8»), que
+# num pending-verification o audit_gate trata como Critical. Nenhum prazo novo foi decidido,
+# e nao se inventa uma data (precedente: TD-014).
 ```
 
 ---
@@ -1588,7 +1743,7 @@ severity:  Medium
 status:    closed
 closed_on: 2026-10-05
 closed_by: "PR #17 (4a43167 + 035159f), mergeado na main em 7f1ec01: o job `miri (led-triple)` corre `ring_buffer::tests::` do audio-core sob o nightly pinado (6bdf43094) com piso N == 5. CI da main lida no log: run 37268736600 (7f1ec01) e run 37268800503 (79e52e2), 5 passed; 0 failed nas duas."
-evidence_ref: docs/evidence/td-027-miri-ring-buffer-2026-10-08b.md
+evidence_ref: docs/evidence/td-027-miri-ring-buffer-2026-11-28.md
 required_test: spsc_stress_no_loss_or_reorder_under_threads
 origin:    "Lacuna de cobertura registada em 2026-09-20 (CLAUDE.md, contagem de unsafe) e confirmada em 2026-09-29."
 source_files: crates/audio-core/src/ring_buffer.rs, .github/workflows/ci.yml
@@ -1830,11 +1985,15 @@ review_by: 2026-10-31
 ```yaml
 td_id:     TD-030
 title:     "audioshare_scalars_beat_timestamp_coherent_under_concurrency (o detetor do TD-002, closed) reprovou uma vez no runner macos-26-arm64: uma snapshot de AudioShare::scalars() com beat e timestamp_ms incoerentes"
-severity:  High
-severity_note: "PROVISORIA (operador, 2026-10-07): passa a Critical se a reproducao confirmar incoerencia real — o render podia ver o beat de um publish e o timestamp de outro (BeatFlash errado)."
-status:    open
+severity:  Critical
+severity_note: "Critical por decisão do operador (ordem F, 2026-10-11): a reprodução confirmou incoerência real e pior — scalars() devolve o snapshot de OUTRA instância de AudioShare. (Provisória High desde 2026-10-07.)"
+status:    closed
+closed_on: 2026-11-26
+closed_by: "Decisao do proprietario (2026-11-26): aceitou o resultado da medicao de fecho N=3000 (PR #65 [MEDICAO], fechado sem merge; run 45738144174, jobs 139636283990, 139636284296, 139636284481, lidos no log pela API) e o caminho de fecho. F = fix/td-030-seqlock @ 7aeec49 (PR #56): 0/3000 violacoes em ubuntu-24.04 x86_64, macos-26 arm64 e ubuntu-24.04-arm aarch64, com 12 testes em 3000 iteracoes nas tres. Regra de saida do accept da medicao: manter o seqlock. Fecha COM DESVIOS ao criterio do accept v3 (ver desvios_fecho): o criterio v3 NAO foi cumprido."
+evidence_ref: docs/evidence/td-030-fecho-2026-11-27.md
+required_test: audioshare_scalars_beat_timestamp_coherent_under_concurrency
 origin:    "PR #30 (R4.6, so a etiqueta da imagem macOS mudou), run 37585504571, job 112674573237 `test (macos-26)`, Image macos-26-arm64 20260907.0351.1 (a mesma do macos-latest): `panicked at crates/led-pixel-engine/src/reactive.rs:474:9: coherence violated 1 times: beat/timestamp_ms from different publishes`. Nao repetido (STOP, 2026-10-07). Unica ocorrencia conhecida; o teste passou em todas as runs anteriores lidas."
-source_files: crates/led-pixel-engine/src/reactive.rs
+source_files: crates/led-pixel-engine/src/reactive.rs, crates/led-pixel-engine/src/seqlock.rs, crates/led-pixel-engine/tests/td030_estrutural.rs, crates/led-pixel-engine/tests/no_alloc_reativo.rs
 context: |
   Leitura (R5.1 passo A, origin/main bc7991f) — NENHUMA das hipoteses de defeito no codigo se confirma:
   H4 um so `load()` por `scalars()` (reactive.rs:101-103, `*self.scalars.load().as_ref()`);
@@ -1848,6 +2007,38 @@ context: |
 impact: |
   Se for real: em arm64 (Apple Silicon, Raspberry Pi 5, nos ARM) o render pode ler beat e timestamp de publishes
   diferentes — o defeito exato que o TD-002 fechou em x86. O rig de producao e x86/Linux hoje; o macOS de autoria e arm64.
+required_fix_v2: |
+  Accept v2 (operador, ordem F; sha 714e43cc…87e4): latch de sequencia proprio sem unsafe (src/seqlock.rs), um so
+  escritor por estrutura, leitor limitado a K tentativas com fallback no ultimo snapshot valido desta instancia
+  (contado), loom + Miri, teste novo audioshare_isolamento_entre_instancias (vermelho antes: 13/500 isolado, x86_64)
+  e o teste original inalterado. Fecho: 0 violacoes em x86_64 E arm64 com N registado, nas condicoes intercaladas da
+  medicao; fecha so por ordem do operador.
+required_fix_v3: |
+  Accept v3 (sha d62a24c8119b9afd848a80458aa1c01c394e3389cac711c797247e194198caa6; v2 arquivada, sha 714e43cc…87e4):
+  o latch passa a UM incremento por publicacao (o escritor escreve o slot que os leitores nao leem e so depois
+  avanca a sequencia; o leitor nao muda), mais 9 oraculos: modelo sequencial com as duas paridades, frescura e
+  monotonia, fallback sob contencao forcada, ids unicos, TENTATIVAS_DO_LEITOR == 16, scalars() nao espera pelos
+  locks, Escritor nao Clone/Copy, estruturais por AST no fecho de chamadas, no_alloc_reativo com todas as seccoes.
+  Ronda 2 (accept-r2, sha 29be6621…441c, aprovado com adenda sha f310f138…0879 a 2026-10-22): Leitor::ler devolve
+  Result<_, Esgotado> com as tentativas contadas (API privada do crate) e os oraculos O1, O2, O2-bis, O3 (loom),
+  O4 (lista de permitidos) e O5 (fallback sem alocacao). Commits 4374ba7, 3df0325, 4938316, 7aaea37.
+  Fecho: como no v2, e ainda G5 sem sobreviventes DENTRO e DR-6 (loom + Miri do seqlock) como check obrigatorio
+  na CI. Fecha so por ordem do operador.
+cronologia: |
+  FACTO: o commit f7530f0 (correcao por classe, protocolo de um incremento) foi criado a 2026-10-15 12:07 CEST.
+  O accept v3 foi aprovado pelo operador a 2026-10-21 ~00:07 CEST (DECISOES-2026-10-20.md, DR-1 (a)). O codigo
+  precedeu a aprovacao em 5 dias; a 2026-10-15 a mudanca de protocolo estava por confirmar (HANDOFF-ordemG.md).
+  A aprovacao posterior nao e autorizacao retroativa: fica registado como desvio.
+  FACTO: os commits da ronda 2 (2026-10-22 11:59–14:49 CEST) sao posteriores a aprovacao do accept-r2
+  (2026-10-22 08:08 CEST) e tocam so nos 3 ficheiros que a adenda autorizou.
+  FACTO: push do ramo para origin/fix/td-030-seqlock a 2026-11-12 12:49:40 -03:00 (reflog local). O operador
+  confirmou a 2026-11-15 que o autorizou (DECISOES-2026-11-15.md); nao ha registo escrito anterior a essa data.
+estado_ronda: |
+  Ronda 2 NAO passa. G5-r2 (2026-10-28): FALSE_GREEN, 9 sobreviventes DENTRO (N1, N2, N3, N4, N5, N6, N8, N10,
+  N11), relatorio sha 7514991a…2ddb. Verifier 2026-11-12 em 7aaea37 (x86_64): gates de codigo verdes, veredito FAIL
+  por este ledger descrever o v2. Falsifier 2026-11-12: FALSE_GREEN, 11 sobrevivem a todos os oraculos e 7 so o loom
+  apanha; o loom nao corre na CI. Ronda 3: so em rascunho, nao aprovada (accept-r3-RASCUNHO.md sha 01262c79…fc11 e
+  a v2 de 2026-11-14 sha 7919be6a…418c). Medicao de fecho N=3000 e arm64: NOT_MEASURED em 7aaea37.
 required_fix: |
   Medir primeiro (R5.1 passo B: o teste em ciclo, N=500, macos-26 arm64 · ubuntu-24.04 x86 · ubuntu-24.04-arm). Se a
   taxa > 0 em arm64 e 0 em x86 → incoerencia real → accept da correcao (contrato canonico + hot-path = area protegida)
@@ -1866,7 +2057,35 @@ measured: |
   ESTADO: EM OBSERVACAO (operador, R7.3, 2026-10-08) — sem mais medicao as cegas. D-REP: a 2.a ocorrencia em
   qualquer job → STOP com os valores que o diagnostico do PR #39 imprime na falha (beat, timestamp_ms, beat
   esperado, ultimo publish concluido, iteracao do reader).
-review_by: 2026-10-21
+  2.a OCORRENCIA (2026-10-11, PR #49, job test (macos-26)) → STOP D-REP → diagnostico (ordem E, PR #50 [MEDICAO]):
+  isolado 0/7000 em todas as arquiteturas; com os outros testes de AudioShare do binario em paralelo: macOS x86_64
+  local 14/3000 (ArcSwap) contra 0/3000 (controlo std::RwLock), macos-26 arm64 2/300; ubuntu x86_64/aarch64 0/300.
+  As marcas por campo mostram snapshots de OUTRA instancia (sr=48000 de outro teste), internamente coerentes.
+  Reproducao minima SO com arc-swap 1.9.1, sem codigo LUMYX (ordem F 1a, PR #52 [MEDICAO], N=1000 intercalado com o
+  led-pixel-engine): macos-26 arm64 29/1000 (producao 14/1000); ubuntu-24.04 x86_64 0/1000; ubuntu-24.04-arm 0/1000;
+  macOS x86_64 local: ver a evidencia de fecho. → a causa esta no arc-swap 1.9.1 (estrategia por omissao), nao no uso
+  do LUMYX; levantamento: o AudioShare.scalars e o UNICO uso de arc-swap no workspace.
+  FECHO N=3000 (D7, opcao B; PR #65 [MEDICAO], fechado sem merge; run 45738144174, 2026-11-26): F = seqlock @ 7aeec49,
+  C = ArcSwap @ 28be05e, intercalados, 12 testes de reactive::adversarial_tests em 3000 iteracoes por arquitetura.
+  F: 0/3000 em ubuntu-24.04 x86_64, macos-26 arm64 e ubuntu-24.04-arm aarch64 (outros=[] nas tres).
+  C: 0/3000 em x86_64 e aarch64; 68/3000 em macos-26 arm64 (coerencia_original=1, isolamento=67).
+negative_control: |
+  NEG-1 — o controlo C da mesma medicao (run 45738144174, job 139636284296, macos-26 arm64): o ArcSwap pre-correcao
+  (28be05e), intercalado com F no mesmo runner, da 68/3000 iteracoes com violacao (coerencia_original=1,
+  isolamento=67), onde F da 0/3000. Em x86_64 e aarch64 Linux C da 0/3000: so o macos-26 arm64 discrimina.
+  NEG-2 — mutacoes do protocolo do seqlock apanhadas pelo loom: M01, M02, M03, M05, M06, M07, M09. Na CI sobre
+  7aeec49 (run 44972169387, job 137054117026 `loom (TD-030 seqlock)`): «TD-030 gate: OK — std 14 oraculos, loom
+  2/2, 7 canarios mortos», cada um por panico de assercao em seqlock.rs:238/239 (e :265/266), 0 `error[E`.
+  Localmente (falsifier 2026-11-12, 7aaea37, seqlock.rs byte-identico): as sete com pkg exit=0 e loom exit=101.
+  Excertos no evidence_ref, sec. 3.
+desvios_fecho: |
+  Desvios ao criterio de fecho do accept v3, aprovados pelo proprietario a 2026-11-26. O criterio v3 (G5 sem
+  sobreviventes DENTRO e DR-6 como check obrigatorio) NAO foi cumprido.
+  (a) Sobreviventes que ficam como divida de forca dos testes: M04 (w-slots-release-sem-fence; provavelmente
+  equivalente, a confirmar) e S02, S03, S04 — evasões deliberadas ao oráculo estrutural O4; o reforço desse oráculo é decisão pendente.
+  (b) DR-6 incompleto: o loom corre na CI mas nao e check obrigatorio da main; o Miri do seqlock nao esta na CI.
+  Detalhe no evidence_ref, sec. 4.
+review_by: 2026-11-30
 ```
 
 ---
@@ -1926,4 +2145,322 @@ required_fix: |
 falsification_required: |
   A mutação X7 (trocar `(false, _) => Missing` pela precedência inversa) tem de ficar vermelha.
 review_by: 2026-11-30
+```
+
+---
+
+## TD-033 — `beatflash_render_latency_under_1ms` é um orçamento de tempo de parede num teste unitário
+
+```yaml
+td_id:     TD-033
+title:     "beatflash_render_latency_under_1ms afirma `elapsed < 5 ms` ao relógio de parede, dentro do binário de testes partilhado: falha sob carga sem defeito no render"
+severity:  Medium
+status:    open
+origin:    "Diagnóstico do TD-030 (ordem E, 2026-10-11, x86_64 local i5-8210Y, debug), contado nos ficheiros por iteração: suite completa 1/300; filtro reactive::adversarial_tests 1/1000; controlo std::RwLock 2/1000; intercalado ArcSwap 2/2000 e RwLock 7/2000. Total: 13 falhas em 6300 execuções, sempre com outros testes em paralelo. Registado por decisão do operador (ordem F, item 3)."
+source_files: crates/led-pixel-engine/src/reactive.rs
+context: |
+  `led-pixel-engine::reactive::adversarial_tests::beatflash_render_latency_under_1ms`: 1000 píxeis, um render,
+  `assert!(elapsed.as_millis() < 5)`. O nome diz 1 ms e o limite é 5 ms. Corre em paralelo com os outros testes do
+  binário, por isso o tempo medido inclui preempção e carga alheias. É a classe do TD-006 e do TD-024 (orçamento de
+  tempo de parede num teste partilhado).
+impact: |
+  Falsos vermelhos sob carga (CI ou local) que custam reruns e escondem sinais reais. Não prova a propriedade de
+  tempo real: um verde com a máquina ociosa não diz nada do pior caso.
+required_fix: |
+  Mover o orçamento para um gate de performance separado (processo próprio, plataforma declarada, N execuções e
+  percentil registados), como o TD-006 fez com `#[ignore]` + execução manual ou um job dedicado. No teste unitário fica
+  só o que é determinístico. Nesta ordem o teste NÃO é alterado.
+falsification_required: |
+  Com a suite completa em paralelo e N fixo, o teste unitário deixa de depender do relógio (0 asserts de tempo de
+  parede no binário partilhado). O gate de performance reprova um render com uma espera plantada.
+review_by: 2026-11-30
+```
+
+## TD-034 — Dois testes UDP sobre loopback assumem que o SO entrega tudo: falharam no ubuntu-24.04 (causa provável: buffer de receção, não medida)
+
+```yaml
+td_id:     TD-034
+title:     "artnet_sequence_is_per_universe_and_wraps_skipping_zero e same_seed_same_wire_drop_count tratam a perda de datagramas pelo SO como defeito do código (o primeiro) ou como perda injetada (o segundo)"
+severity:  Medium
+status:    closed
+closed_on: 2026-11-21
+closed_by: "PR #57 (2267dbd), mergeado na main em 4692ae2: leitura em lotes com diagnóstico (recebidos/esperados, última sequência, primeira em falta) no teste do artnet; no udp_chaos, a pré-condição «o proxy leu os 200» separada da divergência de `dropped`. CI do #57 lida no log, por job: run 44160888889, tentativas 1–5, job test (ubuntu-24.04) 134314074716, 134356324435, 134358308070, 135579832822, 136867257680 — udp_chaos 5 passed; 0 failed e led_protocols lib 82 passed; 0 failed nas cinco."
+evidence_ref: docs/evidence/td-034-udp-loopback-2026-11-21.md
+required_test: artnet_sequence_is_per_universe_and_wraps_skipping_zero
+origin:    "CI do PR #56 (fix/td-030-seqlock), job test (ubuntu-24.04). Run 43769313651/1 (63876ed, job 132981430242): os dois testes falham no mesmo job. Run 43769394091/1 (807949c, job 132981687706): falha só o do artnet; tentativa 2 (job 134261764965) verde. Registado em ~/lumyx-evidence/flakes.log: artnet 2 ocorrências (D-REP STOP), same_seed_same_wire_drop_count 1."
+source_files: crates/led-protocols/src/artnet.rs, integration-tests/tests/udp_chaos.rs, integration-tests/src/lib.rs
+context: |
+  (1) `led-protocols::artnet::tests::artnet_sequence_is_per_universe_and_wraps_skipping_zero` envia 300 datagramas
+  ArtDmx seguidos para um socket loopback e só depois lê 300 com `recv_from(..).unwrap()` e `read_timeout` de 500 ms
+  (`loopback_pair`, artnet.rs:537-538). As duas falhas são iguais: `Os { code: 11, kind: WouldBlock }` em
+  artnet.rs:577:49, ou seja, esgotou o timeout sem o datagrama seguinte.
+  (2) `integration-tests::udp_chaos::same_seed_same_wire_drop_count` envia 200 datagramas através do
+  `UdpChaosProxy` (40 % de perda, seed 99) duas vezes e compara `proxy.dropped()`: falhou com left 69, right 86
+  (udp_chaos.rs:132:5).
+  Causa (INFERÊNCIA, não medida no runner): o buffer de receção do socket (SO_RCVBUF por omissão do kernel) não
+  comporta uma rajada de 300 datagramas de ~530 bytes enviada antes de qualquer leitura. O kernel descarta o
+  excedente sem erro, e o teste lê menos do que enviou. No (1) isso aparece como WouldBlock no `unwrap()`. No (2) o
+  proxy recebe menos datagramas numa das execuções, a sequência do PRNG avança por um número diferente de entradas e
+  o total de `dropped` diverge, embora a perda injetada seja determinística por datagrama recebido. O teste não
+  distingue as duas origens de perda. Não é defeito do `ArtNetDevice` nem do proxy: o macOS-26 passou nos dois runs.
+  INFERÊNCIA: no Linux, um SO_RCVBUF pedido acima de `net.core.rmem_max` é limitado a esse teto sem devolver erro;
+  aumentar o buffer não garante, por si, que a rajada cabe num runner cujo teto desconhecemos.
+impact: |
+  Falsos vermelhos no job obrigatório test (ubuntu-24.04), que bloqueiam o merge e custam reruns. Pior: um rerun
+  verde esconde que o (1) afirma «a sequência envolve 1..=255» sobre dados que podem ter chegado incompletos, e que o
+  (2) mede ruído do SO como se fosse determinismo do caos. O `unwrap()` não diz quantos chegaram nem em que
+  sequência parou, por isso a falha não se distingue de uma regressão real.
+required_fix: |
+  (1) Primeira via: leitor concorrente. O receptor arranca numa thread ANTES da rajada e drena enquanto o emissor
+  envia; alternativa equivalente: enviar em lotes e drenar cada lote antes do seguinte. O teste continua a EXIGIR
+  os 300 datagramas e a sequência completa 1..=255 com envolvimento: nenhuma perda é tolerada.
+  (2) Trocar o `unwrap()` do `recv_from` por uma falha com diagnóstico: recebidos N de 300, última sequência vista,
+  primeira sequência em falta.
+  (3) No `same_seed_same_wire_drop_count`, separar as perdas do SO das perdas injetadas: o proxy conta o que
+  recebeu além do que descartou, a entrada é drenada de forma concorrente como em (1), e a asserção de determinismo
+  compara as perdas injetadas para a mesma sequência de entradas. Se o proxy não recebeu os 200, isso é falha de
+  pré-condição do teste, com o número, e não divergência de determinismo.
+  (4) Só se a primeira via não chegar: dimensionar SO_RCVBUF com `socket2` como dev-dependency (já no Cargo.lock
+  como transitiva, versão 0.6.4), lendo o tamanho efetivo concedido e falhando cedo, com o valor, se for
+  insuficiente. `libc` com `unsafe` está rejeitado.
+falsification_required: |
+  Controlo negativo: enviar 299 em vez de 300, e, noutra mutação, saltar uma sequência no emissor. Nos dois casos o
+  teste do artnet tem de reprovar com a mensagem de diagnóstico (recebidos/esperados, última sequência, primeira em
+  falta) e NÃO com pânico de `unwrap()`. No teste do chaos, entregar ao proxy 199 em vez de 200 tem de reprovar como
+  falha de pré-condição com o número recebido, e não como divergência de `dropped`. Reverter as mutações devolve o
+  verde. Corrido em ubuntu-24.04 (onde falhou) e em macos-26, com `uname -m` na região de prova.
+negative_control: |
+  Três PR [NEG-CTL] (fechados sem merge), um por mutação, cada um com um só commit sobre 4692ae2 e sem tocar no
+  ci.yml. Lidos job a job pela API (/actions/jobs/<id>/logs); arquitetura = Runner Image do «Set up job» + triplo do
+  toolchain no passo de instalação do Rust. Os dois jobs com rustc 1.100.0 (0ef1bc386 2026-11-09). Excerto no
+  evidence_ref, sec. 2; logs em ~/lumyx-evidence/2026-11-21-td034-controlos-negativos/ci-negctl/ (SHA256SUMS).
+  N1-299 — PR #58, e6b59e5, `enviar_em_lotes(&dev, &rx, 299)`. Run 44958338412: job 137011339746 (ubuntu-24.04,
+  x86_64-unknown-linux-gnu) e job 137011339571 (macos-26-arm64, aarch64-apple-darwin), nos dois
+  «test artnet::tests::artnet_sequence_is_per_universe_and_wraps_skipping_zero ... FAILED» — «recebidos 299 de 300;
+  última sequência vista Some(44); primeira em falta: índice 299 (esperada 45, vista None)»; 81 passed; 1 failed.
+  N2-salto — PR #59, 89c9397, o emissor salta a sequência 101. Run 44958356888: job 137011395815 (ubuntu-24.04,
+  x86_64-unknown-linux-gnu) e job 137011395779 (macos-26-arm64, aarch64-apple-darwin), nos dois o mesmo teste
+  FAILED — «recebidos 300 de 300; ... primeira em falta: índice 100 (esperada 101, vista Some(102))»; 81 passed; 1 failed.
+  N3-199 — PR #60, badfcf9, o último lote chega ao proxy com n - 1. Run 44958376005: job 137011454533 (ubuntu-24.04,
+  x86_64-unknown-linux-gnu) e job 137011454564 (macos-26-arm64, aarch64-apple-darwin), nos dois
+  «test same_seed_same_wire_drop_count ... FAILED» — «pré-condição: o proxy leu 199 de 200 datagramas (seed 99)»;
+  4 passed; 1 failed. No job macOS falhou também o detetor do TD-030 (reactive.rs:488), fora da mutação.
+  Nos seis: mensagem de diagnóstico, nunca pânico de unwrap(); 0 `error[E`. Repostos (base 4692ae2, run 44160888889),
+  os dois testes passam.
+review_by: 2026-12-15
+```
+
+---
+
+## TD-035 — `ShowSigner::generate()` usa o getrandom, mas quatro maneiras acidentais de enfraquecer a semente passam os testes
+
+```yaml
+td_id:     TD-035
+title:     "Os testes de generate() (led-show-recorder/src/signing.rs) não apanham E1–E4: semente parcial (128 bits), fallback ao relógio, erro do getrandom engolido e semente sobrescrita depois do fill; e o teste estrutural tem um falso vermelho (F1)"
+severity:  Medium
+status:    open
+origin:    "Gauntlet N3 da correção B do TD-021 (ciclo6, 2026-11-24/25): ronda 3 do falsifier, dentro do modelo de ameaça escrito no accept (regressões ACIDENTAIS). Cada fuga foi confirmada por mutação executada, com os 15 testes do crate verdes. Logs do operador: ~/lumyx-evidence/2026-11-22-td021/ciclo6/falsifier-r3/E*.log e F1.log. O CIO escolheu o commit com dívida (opção 3); a correção entrou no PR #63 (6ce4ade)."
+source_files: crates/led-show-recorder/src/signing.rs
+context: |
+  A correção do TD-021 trocou /dev/urandom por `getrandom::fill(&mut seed)?` e acrescentou três testes:
+  `from_seed_depende_de_cada_byte_da_semente`, `getrandom_usa_o_backend_por_omissao` e
+  `generate_usa_getrandom_e_nao_ha_cfg_em_producao` (estrutural). Nenhum deles mede o que sai do getrandom
+  para dentro da semente. Fugas confirmadas:
+    E1 `getrandom::fill(&mut seed[..16])?` — só 128 bits da semente vêm do SO.
+    E2 `if getrandom::fill(&mut seed).is_err() { seed[..16] = <relógio> }` — fallback ao relógio.
+    E3 `let _ = getrandom::fill(&mut seed);` — erro engolido; a semente fica a zeros em silêncio.
+    E4 `getrandom::fill(&mut seed)?` seguido de `seed[..16]` sobrescrito com o relógio.
+    F1 (falso vermelho) `use getrandom::fill;` + `fill(&mut seed)?` reprova o teste estrutural, embora correto.
+  Fora do modelo (revisão do PR + security-guardian, não testes): generate() falso sob cfg(test), corpo em
+  comentário, módulo local ou alias com o nome getrandom.
+impact: |
+  Sem consequência hoje: o código atual está certo. Uma regressão destas passaria a CI e produziria chaves de
+  assinatura previsíveis — E3 com o getrandom a falhar dá sempre a mesma chave —, o que anula a garantia do
+  ADR-0004 (autenticidade do show assinado). Medium e não High: exige uma regressão; não é defeito ativo.
+required_fix: |
+  Separar a origem da entropia do resto de generate(): uma função interna que recebe a fonte (o getrandom em
+  produção, uma fonte de teste nos testes) e devolve a semente inteira ou o erro. Testes de comportamento sobre
+  ela: (a) os 32 bytes vêm todos da fonte (E1, E4); (b) uma fonte que falha devolve Err e nunca uma chave (E2, E3).
+  O teste estrutural passa a aceitar `fill` importado (F1). Assinatura pública de generate() inalterada.
+falsification_required: |
+  As mutações E1, E2, E3 e E4 têm de ficar vermelhas, e a F1 verde. A M1 (semente a zeros) e a M2 (volta o
+  /dev/urandom) do TD-021 continuam vermelhas.
+review_by: 2026-12-31
+```
+
+---
+
+## TD-036 — `custo_do_fanout` afirma uma razão de tempo de parede num teste da CI: reprovou no macos-26 sem mudança de código
+
+```yaml
+td_id:     TD-036
+title:     "o_custo_do_fanout_e_medido_e_nao_cresce_superlinearmente (led-daemon-bin) asserta razao_sem <= 8.0 sobre tempos de parede no binário de testes da CI: 9.20× no test (macos-26), verde na repetição"
+severity:  Medium
+status:    closed
+closed_on: 2026-11-26
+closed_by: "PR #66 (671daa8, mergeado em b4c3b7a). pending_gate cumprido e lido no log, job a job: test (ubuntu-24.04) e test (macos-26) do PR (run 45874287754, jobs 140097324488/140097324368) e do push na main (run 45874977001 tentativa 1, jobs 140099654455/140099654632) — nos 4, «o_custo_do_fanout_e_medido_e_as_alocacoes_sao_exactas ... ok» e «o_custo_do_fanout_em_tempo_nao_cresce_superlinearmente ... ignored». O windows (allow-failure) da main falhou na tentativa 1 por outro teste (TD-038) e passou na 2; o critério 8/8 da main foi substituído por decisão do proprietário (2026-11-26). Fecho por ordem do operador."
+evidence_ref: docs/evidence/td-036-custo-do-fanout-2026-11-26.md
+required_test: o_custo_do_fanout_e_medido_e_as_alocacoes_sao_exactas
+negative_control: |
+  Locais, sobre cópia (macOS arm64, ~/lumyx-evidence/2026-11-26-td-fanout/): (A) gate de tempo com LIMITE plantado
+  a 1.0 → «o_custo_do_fanout_em_tempo_nao_cresce_superlinearmente ... FAILED», «5 alvos custaram 4.04× um alvo …
+  acima do limite de 1×», exit 101 (04-neg-a-tempo); (B) assert de alocação 5.0 → 4.0 →
+  «o_custo_do_fanout_e_medido_e_as_alocacoes_sao_exactas ... FAILED», left 5.0 right 4.0, exit 101 (05-neg-b-aloc).
+  Repostos, os dois voltam ao verde. Excertos na secção 2 do evidence_ref.
+fix_ref:   "branch fix/td-035-fanout-tempo (2026-11-26): o veredito de tempo sai do teste da CI para um gate de performance manual `#[ignore]` no mesmo ficheiro (o_custo_do_fanout_em_tempo_nao_cresce_superlinearmente), no molde do TD-006; os asserts de alocação ficam iguais, no teste renomeado o_custo_do_fanout_e_medido_e_as_alocacoes_sao_exactas. Os dois serializados por um Mutex (SERIE), como o ALLOC_GATE do led-hal."
+pending_gate: |
+  CI do PR desta branch lida job a job: test (macos-26) e test (ubuntu-24.04) com
+  «o_custo_do_fanout_e_medido_e_as_alocacoes_sao_exactas ... ok» e
+  «o_custo_do_fanout_em_tempo_nao_cresce_superlinearmente ... ignored». Fecha por ordem do operador.
+review_by: 2026-12-15
+related:   TD-006 (mesma classe: orçamento de tempo de parede num teste partilhado; resolvido com #[ignore] + execução manual), TD-024, TD-033
+origin:    "Ocorrência 1: run 45810176438/1, job 139875657757 `test (macos-26)` (macos-26-arm64), commit 453db9b, PR #56: «5 alvos custaram 9.20× um alvo (sem calibração), acima do limite de 8×» (custo_do_fanout.rs:257). Tentativa 2 (job 139880075073) verde. Registada em ~/lumyx-evidence/flakes.log (1.ª ocorrência, 1 repetição) e no TD-DRAFT ~/lumyx-evidence/2026-11-26-td030-fecho/TD-DRAFT-custo-do-fanout-tempo-de-parede.md."
+source_files: crates/led-daemon-bin/tests/custo_do_fanout.rs
+context: |
+  O teste mede 1 e 5 alvos, com e sem calibração, e assertava a razão 5:1 de ns/frame (mínimo de 5 rondas) <= 8×.
+  O próprio comentário registava 5.20× medido localmente e que um limite colado ao medido «reprova por carga da
+  máquina». O custo_do_fanout.rs não mudou entre 7aeec49 e 453db9b. NÃO medido: se os 9.20× foram carga do runner
+  ou desvio real.
+impact: |
+  Falsos vermelhos no job obrigatório test (macos-26), que custam reruns; com o D-REP, a 2.ª ocorrência é STOP.
+  Os asserts de alocação (exatos, sem ruído) são a parte do teste que tem de ficar na CI.
+required_fix: |
+  Tirar o assert de tempo do binário da CI para um gate de performance próprio (#[ignore] + execução manual, como o
+  TD-006); os asserts de alocação ficam iguais.
+falsification_required: |
+  O gate de tempo ainda sabe reprovar (LIMITE plantado a 1.0 → panicked); o de alocação também (5.0 → 4.0 →
+  panicked). O teste da CI corre com o de tempo em `ignored`. Evidência em ~/lumyx-evidence/2026-11-26-td-fanout/.
+```
+
+---
+
+## TD-037 — O audit_gate não deteta td_id duplicados: dois TD-035 entraram na árvore com «0 Critical»
+
+```yaml
+td_id:     TD-037
+title:     "scripts/audit_gate.py não verifica a unicidade do td_id: o merge 8e64f68 (origin/main com o #64 em fix/td-035-fanout-tempo) deixou dois blocos td_id TD-035 no ledger e o pre-commit deu 34 entries, 0 Critical"
+severity:  Medium
+status:    closed
+closed_on: 2026-11-27
+closed_by: "PR #67 (7191494). pending_gate cumprido e lido no log, job a job (run 45986300010; leitura em ~/lumyx-evidence/2026-11-26-td037/ci-7191494/, TABELA.txt + SHA256SUMS): gate suite (audit_gate + hook), job 140462685770 — «test test_td_id_duplicado_e_critical ... ok», «test test_td_id_distintos_nao_disparam_a_regra ... ok», «test_audit_gate: 36 passed; 0 failed» e «gate-suite: exit 0 · 36 passed · 0 failed · esperados 36» (36 = N_GATE); debt gate (audit_gate.py), job 140462685726 — «Result: 0 Critical, 0 Warning, 23 OK · 11 open · 2 wontfix». Os 8 jobs do run em success. Leitura verificada pelo CIO; fecho por ordem do operador (2026-11-27). Secção 3 do evidence_ref."
+origin:    "Renumeração TD-035 → TD-036 (2026-11-26): o #64 (3899dea) registou o TD-035 = fugas E1–E4 do ShowSigner e o ramo fix/td-035-fanout-tempo (bb38362) usava o mesmo número. O commit de merge 8e64f68 passou o hook com os dois blocos; só o grep -c manual apanhou a colisão (~/lumyx-evidence/2026-11-26-td-fanout/renumeracao/06-controlo-negativo.txt)."
+source_files: scripts/audit_gate.py, tests/test_audit_gate.py
+context: |
+  O gate verificava cada entrada isoladamente. Dois ramos podem escolher «o próximo número livre» e cada um passa
+  sozinho; depois do merge, todos os achados, evidence_ref e commits que citam o id apontam para duas dívidas.
+impact: |
+  Ambiguidade de rastreio: o fecho de uma dívida podia ser lido como fecho da outra, e o gate (KB-012) não o via.
+fix: |
+  Regra 7 do gate: Gate.duplicados() corre sobre todas as entradas antes das verificações por TD; cada td_id com mais
+  de uma entrada é Critical, seja qual for o status. Também pelo --check-td (filtra por id e mantém as duas).
+  Fixture tests/fixtures/ledger_td_id_duplicado.md reproduz a forma real (open + pending-verification com o mesmo id).
+fix_ref:   "Ramo fix/td-037-td-id-duplicado (2026-11-26): regra 7 + test_td_id_duplicado_e_critical + controlo test_td_id_distintos_nao_disparam_a_regra. tests/test_audit_gate.py 36 passed; 0 failed (local). A regra só se prova na CI do PR."
+pending_gate: |
+  CI do PR deste ramo lida job a job: gate suite (audit_gate + hook) com «test test_td_id_duplicado_e_critical ... ok»,
+  «test test_td_id_distintos_nao_disparam_a_regra ... ok» e «test_audit_gate: 36 passed; 0 failed»; debt gate
+  (audit_gate.py) com «Result: 0 Critical». O fecho (status closed, closed_on, closed_by) vai num commit posterior,
+  depois dessa leitura (decisão do proprietário, 2026-11-26). evidence_ref, required_test e negative_control abaixo
+  são a evidência LOCAL e ficam para o fecho.
+review_by: 2026-12-15
+evidence_ref: docs/evidence/td-037-td-id-duplicado-2026-11-26.md
+required_test: test_td_id_duplicado_e_critical
+negative_control: |
+  Os mesmos testes contra o audit_gate.py de b4c3b7a (cópia por git archive): «test test_td_id_duplicado_e_critical
+  ... FAILED» com «GATE BROKEN: td_id duplicado passou (exit 0): []». E o controlo do lado oposto: o mesmo ledger com o
+  segundo id renumerado passa no gate novo (exit 0, sem achado «duplicado»). Secção 2 do evidence_ref.
+```
+
+---
+
+## TD-038 — Testes de concorrência do led-pixel-engine lançavam a leitora sem barreira de arranque: com 0 leituras, uns reprovavam e outros davam verde vazio
+
+```yaml
+td_id:     TD-038
+title:     "Classe (decisão do proprietário 2026-11-27): testes de concorrência do led-pixel-engine em que a leitora é lançada com spawn em `while !parar` e o escritor não espera por ela — a leitora pode não fazer nenhuma iteração. T1/T2/T5 reprovavam por `> 0` (2 ocorrências reais no windows); T3/T4 davam VERDE com 0 leituras"
+severity:  Medium
+status:    closed
+closed_on: 2026-11-28
+closed_by: "PR #70 (c3b9dd0, mergeado em 1975984). pending_gate cumprido e lido no log, job a job: (1) CI do PR, run 46137292750, 9/9 success — T1–T5 «... ok» em test (ubuntu-24.04), test (macos-26) e windows (allow-failure); miri (seqlock) 3/3 com M01/M05 mortos e árvore reposta; loom «TD-030 gate: OK — std 14 oráculos, loom 2/2, 7 canários mortos»; (2) medição «depois» PR #71 (28df81c, fechado sem merge), runs 46138787130/46138787137: N=30, T1–T5 ok 30/30 e leituras=0 em 0 nos 3 SO, patch de instrumentação dispensado (accept v3 §2), lado a lado com o «antes» do #69; aceite pelo CIO (2026-11-28); (3) CI da main 1975984, run 46138069440, 9/9 success, os mesmos números. Leituras em ~/lumyx-evidence/2026-11-27-td038-fix/ci-c3b9dd0/, ci-main-19759840/ e ~/lumyx-evidence/2026-11-28-td038-depois/ci-28df81c/ (TABELA.txt + SHA256SUMS). Secção 4 do evidence_ref, com os sha256 das TABELAS. Fecho por ordem do operador."
+area:      TD-030 (seqlock do AudioShare)
+origin:    "Ocorrência 1: run 45874977001/1, job 140099654308 windows (allow-failure), b4c3b7a — fallbacks_medidos_com_escritor_continuo, «TD030_FALLBACKS … leituras=0», reactive.rs:687:9 «assertion failed: leituras > 0»; repetição D-REP verde. Ocorrência 2 (outro teste, mesma classe): run 46082339639/1, job 140783924395 windows (allow-failure), ef0f1f2 — frescura_pelo_scalars_e_monotonia_por_leitor, reactive.rs:541:9 «assertion failed: lidas > 0»; não repetida (STOP). As duas em ~/lumyx-evidence/flakes.log. O proprietário alargou o TD à classe, sem TD-DRAFT à parte."
+source_files: crates/led-pixel-engine/src/reactive.rs, crates/led-pixel-engine/src/seqlock.rs
+context: |
+  Inventário (accept v3 §3.2, código de ef0f1f2). Testes que PODEM correr em vazio:
+    - T1 reactive::tests::frescura_pelo_scalars_e_monotonia_por_leitor (`> 0` existia: reprova);
+    - T2 reactive::tests::fallbacks_medidos_com_escritor_continuo (`> 0` existia: reprova);
+    - T3 reactive::adversarial_tests::audioshare_scalars_beat_timestamp_coherent_under_concurrency
+      (sem `> 0`: VERDE vazio). É o required_test do TD-030 e do TD-002;
+    - T4 reactive::adversarial_tests::audioshare_isolamento_entre_instancias (sem `> 0`: VERDE vazio);
+    - T5 seqlock::tests::frescura_concorrente_monotonica_por_leitor (`> 0` existia: reprova).
+  Testes que NÃO podem correr em vazio, e ficam como estão:
+    - fallback_sob_contencao_forcada: `parar` só depois de 200 fallbacks, e um fallback exige escrita concorrente;
+    - audioshare_miri_2thread_concurrent_no_ub: laços fixos de 32.
+  Linha de base «antes» (accept §2), lida e aceite pelo CIO: PR #69 (fechado sem merge), runs 46084441257 e
+  46084441204, 450/450 ok isolados com --exact, 0 com leituras=0; ~/lumyx-evidence/2026-11-27-td038-linha-de-base/.
+  O --exact subestima o risco: as falhas reais foram no job windows completo (92 testes em paralelo).
+impact: |
+  T1, T2 e T5: falso vermelho no windows (allow-failure).
+  T3 e T4 eram mais graves: verde sem exercitar o detetor. O T3 é o required_test do fecho do TD-030 e do TD-002.
+  O TD-038 corrige-o sem reabrir o TD-030: o gate loom, os canários do Miri e o controlo C em arm64 são
+  independentes do T3. O D11 depende deste TD (nota do proprietário, 2026-11-26).
+fix_ref:   "ramo fix/td-038-barreira-de-arranque (base ef0f1f2). Barreira de arranque, só em #[cfg(test)]: `Arranque`/`Leitora` em reactive.rs mod tests (T1–T4); inline no T5 (seqlock.rs, sem novas menções a miri, canários M01/M05 intocados). O escritor espera, com prazo de 5 s, por uma leitura de cada leitora antes da 1.ª publicação e por outra depois de metade. T3 e T4 ganham `assert!(… > 0)` e imprimem o contador. A evidência do TD-030/TD-002 foi regenerada no mesmo commit (Q2: testes vigiados + gate loom + miri seqlock com canários, sem N=3000)."
+evidence_ref: docs/evidence/td-038-barreira-de-arranque-2026-11-27.md
+required_test: audioshare_scalars_beat_timestamp_coherent_under_concurrency
+negative_control: |
+  Mutação por SINAL (accept v3 §4), em cópias git archive com binários distintos. A leitora só arranca quando o
+  escritor terminou OU está bloqueado à espera dela. 20/20 por teste:
+    - antigo: T1/T2/T5 vermelhos pelo `> 0`; T3/T4 VERDES com 0 leituras;
+    - novo: verde com contador > 0, mesmo sem as asserções `> 0`;
+    - novo sem a espera do escritor: os 5 vermelhos pelo `> 0`.
+  Evidência: docs/evidence/td-038-barreira-de-arranque-2026-11-27.md §2; ~/lumyx-evidence/2026-11-27-td038-fix/neg/.
+pending_gate: |
+  1. CI do PR de fix/td-038-barreira-de-arranque lida job a job, incluindo:
+     - windows (allow-failure);
+     - miri (seqlock): 3/3, canários M01/M05 mortos, árvore reposta;
+     - loom.
+  2. Medição «depois» por SO (accept §5.5): o mesmo método do PR #69 (N=30, os 5 testes, --exact --nocapture),
+     com o patch de instrumentação dispensado porque T3/T4 já imprimem o contador.
+  3. PR mergeado na main, com a CI da main lida job a job.
+review_by: 2026-12-31
+```
+
+---
+
+## TD-039 — A P10d do e2e aceita um `show_report.json` antigo, e numa árvore nova falha
+
+```yaml
+td_id:     TD-039
+title:     "A P10d do ~/lumyx-e2e.sh só verifica que $LED_PLATFORM/show_report.json existe e é JSON: aceita um ficheiro de uma passagem antiga (falso verde, KB-012), e numa árvore nova falha porque o ficheiro não aparece depois do P10 (hipótese: SIGPIPE do grep -q, KB-013b)"
+severity:  Medium
+status:    open
+origin:    "Achado no N1 (2026-11-28): e2e completo contra uma worktree nova de chore/show-gif-fora-do-git (1d2170f) → exit 1, «❌ FAIL P10d: ObservabilityReport missing or invalid». Repetido sobre a main 6142c02 numa worktree nova, com o mesmo método: a mesma falha, logo pré-existente. TD-DRAFT em ~/lumyx-evidence/2026-11-28-d2/e2e-baseline/TD-DRAFT-e2e-P10d.md."
+source_files: crates/led-demo/src/main.rs, scripts/gates/lumyx-e2e.sh
+context: |
+  P10  (~/lumyx-e2e.sh:423): `cargo run -p led-demo --release 2>&1 | grep -q "Replay verified"`.
+  P10d (~/lumyx-e2e.sh:451-458): `[ -f "$LED_PLATFORM/show_report.json" ]` + json.load. Não verifica que o
+  ficheiro é desta passagem.
+  Medido em 2026-11-28 (~/lumyx-evidence/2026-11-28-d2/e2e-baseline/TABELA.txt):
+    - e2e numa worktree nova, em 1d2170f e em 6142c02: P10 PASS, P10d FAIL, exit 1, Failures 1 nos dois;
+      no fim havia show.gif, show.lumyx e show_drone.json, mas não show_report.json;
+    - a forma do P10 corrida isolada na mesma worktree: show_report.json escrito 5/5; sem pipe: escrito, exit 0;
+    - ~/led-platform/show_report.json tem data 2026-07-11 04:24: com LED_PLATFORM=~/led-platform, a P10d lê-o.
+  Hipótese (NÃO provada, nem reproduzida de forma determinística), classe KB-013(b): o grep -q sai no 1.º
+  match e fecha o pipe. O println! seguinte do led-demo (main.rs:278) corre depois de escrito o
+  show_drone.json (:277) e antes do show_report.json (:291). Com o pipe fechado entra em pânico por EPIPE, e o
+  exit do cargo fica escondido pelo `if … | grep -q`. O padrão de ficheiros do e2e (drone sim, report não)
+  é compatível com isto.
+  O ~/lumyx-e2e.sh (fora do repo) e o scripts/gates/lumyx-e2e.sh (no repo, aqui em source_files) diferem
+  (cmp: linha 44); a P10 e a P10d estão nos dois (no repo: scripts/gates/lumyx-e2e.sh:462 e :489-497).
+impact: |
+  Na árvore habitual (~/led-platform) a P10d pode dar VERDE sem que o led-demo desta passagem tenha escrito o
+  relatório: falso verde (KB-012), porque o gate não prova a propriedade que nomeia. Numa árvore nova dá
+  falso vermelho. Medium: o e2e não corre na CI, e o relatório não está no caminho do show ao vivo.
+required_fix: |
+  (a) a P10d só aceita um show_report.json desta passagem: apagado antes do P10, ou mtime posterior ao início;
+  (b) o P10 sem pipe (saída para ficheiro, exit do cargo lido, grep depois; KB-013);
+  (c) as duas cópias do e2e passam a ser uma, ou a diferença fica justificada.
+falsification_required: |
+  Com um show_report.json antigo presente e o led-demo impedido de o escrever, a P10d tem de ficar VERMELHA.
+  Numa worktree nova, sem ficheiro prévio, a P10d tem de ficar VERDE.
+review_by: 2026-12-31
 ```

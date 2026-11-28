@@ -226,6 +226,38 @@ python3 tests/test_audit_gate.py                       → 10 passed · 0 failed
 > Os 481 s acima foram com load ~4; incluem parte da compilação e **não** são um baseline
 > de desempenho.
 
+**[2026-11-28, main 6142c02 — saiu do Status do `CLAUDE.md` no D2, verbatim]** O que o `CLAUDE.md` dizia
+do Miri, dos jobs `miri (seqlock)` e `test (windows-2025)` e da governança (`CLAUDE.md:106–110`), a tabela
+«Crate | Status» (`:112–129`) e o parágrafo do TD-004 (`:131`). É um instantâneo: o estado vivo está no
+`CLAUDE.md` (Status) e no ledger.
+
+Miri clean (contagens = **testes**, não construções `unsafe`): `audio-core/ring_buffer` (5 testes), **`led-triple`** (7 testes, 0 UB — o crate que hoje detém o `unsafe` do triple buffer; 24 scheduler seeds numa sessão anterior), `led-bridge/adapter` (6 testes, 1M iter — **histórico**: o `led-bridge` já não tem `unsafe` em `src/`).
+Miri **corre na CI**: job `miri (led-triple)`, ubuntu-latest, `nightly-2026-06-02` pinado, **bloqueante** (promovido depois de observado a passar). Cobre as **5 construções `unsafe`** do `led-triple` (3 `unsafe impl` + 2 blocos `unsafe {}`). O step **exige `N > 0`** testes executados — `test result: ok` sozinho é satisfeito por `0 passed; N filtered out`, e sem essa exigência um filtro errado daria verde sem correr nada (KB-012). Execução observada **já com o job bloqueante** (run 35536724237, `2e603c9`): **7 passed · 0 failed · 0 ignored · 0 UB**, 203,77 s, com `miri: 7 testes executados, exit 0` no log. **O que NÃO está coberto** (medido em 2026-09-20 com `rg -n 'unsafe (impl|fn)|unsafe \{' crates/`, triado `src/` vs `tests/`): em produção havia **12 construções `unsafe`** no workspace e **há agora 8** — `led-triple` **5**, `audio-core` **3** (`ring_buffer.rs:24,55,75`). O `led-hal` tinha **4** (`metrics.rs:183,184` + `shared_clock.rs:117,118`, todas `unsafe impl Send/Sync`) e passou a **0**: eram redundantes (os campos já são `Send + Sync`, o compilador deriva-os) e tapavam o `assert_send_sync` dos próprios ficheiros. O mesmo `rg` ainda devolve 12 linhas, porque apanha 4 comentários do `led-hal` que citam o `unsafe impl` — a contagem de construções é 8. Destas, **as 8 têm gate de CI**: as 5 do `led-triple` e as 3 do `audio-core`. O `audio-core` corre na CI: job `miri (led-triple)`, passo `Miri — audio-core`, **5/5** testes (run 42604624412, `de45103`, lido no log). O `led-hal` deixou de ter `unsafe` próprio, logo não precisa de Miri por essa razão. `led-bridge` **não tem `unsafe`** (nem em `src/` nem em `tests/`). `led-pixel-engine` **não tem `unsafe` em código de produção**: as suas construções são alocadores contadores `GlobalAlloc` — em `tests/no_alloc.rs`, `tests/no_alloc_reativo.rs` e, desde o TD-030, o do O5 em `src/reactive.rs`, sob `#[cfg(all(test, not(loom), not(miri)))]`. Esse último vive em `src/` mas só compila no `cargo test`, por isso não altera a contagem de **8** construções em produção (`CLAUDE.md:107`), e fica fora do Miri por construção (`not(miri)`), como os alocadores de `tests/`.
+Job **`miri (seqlock)`** (DR-6, mergeado pelo #68 em `ef0f1f2`; **8.º check obrigatório** da main desde 2026-11-27, informação do proprietário): mesmo pino `nightly-2026-06-02`, `MIRIFLAGS=""`, filtro `seqlock::tests::`, piso 3 e `frescura_concorrente_monotonica_por_leitor ... ok` exigidos; recusa `#[ignore]`, `cfg!(miri)` fora das 3 linhas permitidas, `include!`/`#[path` e configuração externa. Controlo negativo DENTRO do job (passo de canários, molde do `td030_loom_gate.sh`): M01 e M05 de `scripts/gates/td030_canarios/` têm de reprovar com «panicked at» em `src/seqlock.rs` e 0 `error[E`, e a árvore fica reposta; um canário que passa ou não aplica reprova o job (provado localmente com um canário neutro: «canário sobreviveu»). Desde o TD-038 o T5 (`frescura_concorrente_monotonica_por_leitor`) tem barreira de arranque: os canários continuam a morrer, agora em `seqlock.rs:206/207` (eram 197/198).
+Job **`test (windows-2025)`** (D11, accept `~/lumyx-evidence/2026-11-28-d11/accept-v2.md`): era `windows (allow-failure)` em `windows-latest` com `continue-on-error`; passa a **bloqueante** e com a imagem fixada (`runs-on: windows-2025`), com os passos de antes (build, `test --no-fail-fast`, `clippy -D warnings`). Decisão do proprietário (2026-11-25): o Windows é alvo suportado na CI e continua a **não orientar** a arquitetura (ADR-0013, sem emenda). Pré-condições lidas no log: TD-021 e TD-038 closed; 21 verdes do job desde o #63 (`~/lumyx-evidence/2026-11-28-d11/windows-runs/`). Só passa a 9.º check obrigatório depois do merge e da CI da main lida (accept §5.5). O verde do Windows não cobre os testes `#[cfg(unix)]` (11 ficheiros `tests/` inteiros).
+Governance: `scripts/audit_gate.py` (KB-012) — medido localmente sobre a árvore do ramo `docs/td-038-fecho` (2026-11-28, com o fecho do TD-038): **36 TD entries · 24 OK** (23 closed + TD-014 `pending-verification`) · 10 open · 2 wontfix, exit 0. Na CI, o último debt gate lido no log é o do run 46138069440 (`1975984`, push na main com o merge do #70, ainda com o TD-038 `pending-verification`): 36 TD · 24 OK · 10 open · 2 wontfix. `tests/test_audit_gate.py` **36/36** e `tests/test_pre_commit_hook.sh` **4/4** — job `gate suite` do mesmo run (`esperados 36` = `N_GATE`). Regras do gate: docstring de `scripts/audit_gate.py` (desde o R4.1, `watched:` por conteúdo + região de prova; desde o TD-037, regra 7: `td_id` duplicado é Critical). `lumyx-e2e.sh` Phase 5b + Phase 7 (Engineering Council gates C1–C11) correm só quando o e2e é corrido à mão — **a CI não corre o e2e**.
+
+| Crate | Status |
+|---|---|
+| `led-core` | seam types (stable) |
+| `led-hal` | HAL + mapping + heartbeat + NetworkGuard (integrated into `Hal::new`/`with_guard`) |
+| `led-layout` | MegaTree + matrix-serpentine generators + LayoutMapper |
+| `led-protocols` | sACN (unicast + multicast) + ArtPoll + DDP + RouterDevice (sACN/DDP fan-out by universe) |
+| `led-triple` | **NEW** — leaf std-only, zero deps: o `triple` buffer wait-free do handoff render→send. As **5 construções `unsafe`** desta fatia vivem aqui, sob o job de CI **bloqueante** `miri (led-triple)`: 7 testes, 0 failed, 0 ignored, 0 UB (run `2e603c9`), com `N > 0` exigido. Controlo negativo local: forçar produtor e consumidor ao mesmo slot dá `Data race detected` |
+| `led-pixel-engine` | effects (**13**: 5 base + biblioteca `Chase`/`Twinkle`/`Fire`/`ColorWash`/`Strobe`/`Meteor`/`Lightning`/`Ripple`, ADR-0021) + `noise` sem estado + **re-export do `led-triple` como `triple`** + pipeline + reactive bridge + GPU compute (wgpu 22.1.0, `gpu` feature) |
+| `led-sequencer` | Timeline/Track/Clip/Keyframe + TempoMap + LiveTempoMap (real-time beat accumulator) |
+| `led-audio` | Hann FFT + band energy + spectral-flux beat |
+| `led-bridge` | adapt v1→v0 + BridgeHandle + SimLoop |
+| `audio-core` | CPAL → SPSC ring → Hann FFT → bands/beat/BPM/harmonic + **SectionDetector** (musical section detection: Intro/Verse/Chorus/Build/Bridge/Drop/Outro) |
+| `led-show-recorder` | **NEW** — `.lumyx` binary format: write/read `LogicalFrame` + `AudioSnapshot` streams; `pixel_hash` for regression replay comparison |
+| `led-readmodel` | read-only snapshot the operator UI polls: `ReadModel` (DeviceStatus + HealthStatus + MetricsView + discovery) + loopback-only serve (ADR-0013/0014) |
+| `led-hardware-profile` | **NEW** — design-time capability descriptor (ADR-0018): schema, validator, `const` preset table, `HardwareRegistry`, compile → `CompiledLayout` + `DriverConfig`. **+`Transport` (GS4.3): MTU declarado, fragmentação DERIVADA dele.** **+FASE C (ADR-0030): `Capabilities.ports` — uma contagem, não um limite — e `reparticao`, o DONO ÚNICO da aritmética de repartição (§6). `compile_layout` alinha cada porta numa fronteira de universo (§4-bis).** Leaf: depends only on `led-core` |
+| `led-daemon` | **NEW** — máquina de estados do transporte (ADR-0023, contrato **congelado** na GS1.6). Matriz exaustiva 8×10 = 80 pares; `PositionChanged` carrega `cause`; `Transitioned` só quando o estado muda; `no_show_loaded` por guarda única |
+| `led-daemon-bin` | **NEW** — processo daemon (GS2) + **IPC UDS owner-only (GS3)** + **camada de saída (GS4.1/4.2)**: `OutputManager` (DDP/Art-Net/sACN), `FrameSource` e `Stage` — **ligados ao laço**, com pré-voo real (WifiBlockGuard + ArtPoll) e heartbeat conduzido pelo tick. Protocolo v1, `ledctl`, um só aplicador. Carrega `.lumyx` em **fluxo**, tica em cadência absoluta, emite JSONL, encerra limpo. Pacer injetável ⇒ laço testável sem relógio de parede. **+FASE C (ADR-0030 §8): os três protocolos pedem o endereçamento ao `led-hardware-profile` — Art-Net e sACN deixaram de usar `linear_assignments`, e o `170`/`× 3` escritos à mão saíram do caminho do daemon (TD-019)** |
+| `led-demo` | show.gif renderer |
+
+**TD-004 CLOSED** (2026-06-26): wgpu 22.1.0 — Metal headless no longer hangs. Real GPU executor implemented (`crates/led-pixel-engine/src/gpu_executor.rs`): `GpuContext::try_init()` + `GpuPlasmaExecutor` (pre-allocated buffers, per-frame dispatch, readback). 3 GPU tests pass (init_does_not_hang, parity_with_cpu, deterministic). Paridade CPU/GPU validada com tolerance ≤ 1 LSB per channel.
+
 ### ADRs — estado
 
 | ADR | Assunto | Status |
@@ -528,7 +560,7 @@ console), o comportamento do preview sem WebGPU, o F3 e a licença.
 | **Paridade de efeitos é trabalho longo e repetitivo** | alta | médio | o `ComputeKernel` já é o molde certo; cada efeito é aditivo e testável |
 | **Rig continua offline** | média | alto | tudo que era gateável sem hardware **já foi feito** — a fila G está pronta, só falta energia |
 | **O `compile` O(n²)** morde acima de 50k px | baixa | médio | TD-012 com gatilho e guarda falsificável que roda sempre |
-| **Windows nunca fica verde** | média | baixo | não-bloqueante por ADR-0013; não orienta o design |
+| **Windows nunca fica verde** | média | baixo | resolvido: 21 verdes lidos no log desde o #63; bloqueante desde o D11 (`test (windows-2025)`), sem orientar o design (ADR-0013) |
 
 ---
 
@@ -617,7 +649,7 @@ passo, com o seu «sim». **Nenhum marco antes do M6 se declara «pronto para sh
 | 0.3 | ✅ **TD-022 closed** — medido em 42ebb90 (2026-10-08), debt gate da CI run 37735192636 lido no log: `TD-022: closed — 1131 tests passed, negative_control present, required_test 'o_daemon_recusa_a_linha_longa_por_si_proprio' found`. Sonda determinística em Linux: `kind=BrokenPipe raw_os_error=Some(32)`, **3/3** — medido em run `36245228354` (2026-09-26). PR #7 mergeado (`6ac22ff`, 2026-09-29). | 🟢 sonda · 🟠 ledger | PR #7 mergeado com a CI lida no log |
 | 0.3b | 🟡 **Merge do PR #6** — feito (2026-09-26, `b86464b`). O run da CI **do próprio `b86464b`** (`36230472855`, success) existe mas não tem evidência lida; a CI da `main` foi lida no log em commits que o contêm — a última: medido em 42ebb90 (2026-10-08), run 37735192636 (macOS 1151/0/9 · Linux 1147/0/9). *(A VI.6 dava 0.3b como feito; fica a distinção.)* | 🟠 | CI do merge lida no log |
 | 0.4 | ✅ **TD-025 closed** — o hook julga o índice. medido em 42ebb90 (2026-10-08), debt gate da CI run 37735192636 lido no log: `TD-025: closed — 4 tests passed, negative_control present, required_test 'test_pre_commit_hook' found`; hook-suite **4/4** no job `gate suite` (mesmo run). PR #16 mergeado (`159c1c6`, 2026-10-04). | 🟢 | teste que falha com índice ≠ worktree |
-| 0.5 | 🟡 **`show.gif`: decidido _restore_** (operador, 2026-10-04; cópia do modificado e sha256 das duas versões na evidência). Estado em 42ebb90 (2026-10-08): continua trackeado. O critério **não** se cumpre com _restore_: o `~/lumyx-e2e.sh` volta a regenerar o ficheiro, e o M reaparece no próximo e2e. | 🟣🟠 | worktree limpo após um e2e |
+| 0.5 | ✅ **`show.gif` fora do git** (N1; decisão do proprietário de 2026-11-25, que substitui o _restore_ de 2026-10-04): `git rm --cached show.gif` (o ficheiro fica no disco), `show.gif` no `.gitignore` e na lista «não tocar» do `CLAUDE.md`. Medido em 2026-11-28 sobre o ramo `chore/show-gif-fora-do-git`: worktree limpa depois de um e2e (`~/lumyx-evidence/2026-11-28-d2/showgif/`). | 🟣🟠 | worktree limpo após um e2e |
 | 0.6 | 🟡 **TD-018** — medido em 42ebb90 (2026-10-08), debt gate da CI run 37735192636 lido no log: `TD-018: open — Low`. Accept escrito (2026-10-04), **ainda** à espera da aprovação do operador (O9; área protegida: `led-daemon-bin`). *(O TD-017 passou para o M2.)* | 🟢 | `--help` mostra a sintaxe obrigatória |
 | 0.7 | 🟡 **Deriva de doc** — números vivos do `CLAUDE.md` medido em 42ebb90 (2026-10-08), CI run 37735192636 lida no log: **1151 macOS · 1147 Linux · 106 binários · 28 TD (17 OK, 9 open, 2 wontfix) · gate suite 34/34 + 4/4**, no PR #19 (draft, carimbados a 2026-10-08). **Não** reescrever o changelog histórico. | 🟠 | grep dos números contra medição |
 | 0.8 | 🟡 **TD-029 (High, open)** — medido em 42ebb90 (2026-10-08), debt gate da CI run 37735192636 lido no log: `TD-029: open — High`. Registado (PR #20, mergeado). Correção do ponto (3) — opção B, `ProbeFailed` bloqueia, `--assume-no-wifi`, política numa função pura `decidir_rede` com tabela exaustiva — no **PR #32** (draft): medido em 060f232 (2026-10-08), CI run 37733982209 lida no log, macOS 1176 · Linux 1172 · 107 binários, os 5 testes da fronteira ok nos dois; falsificador rondas 1–10 + ronda 11 (R6.3). Pontos (1)/(2) (operstate, `dormant`/`unknown`) e o `probe_linux_em` continuam por fazer. | 🟢 | teste do `probe_linux` a correr no job ubuntu |
@@ -828,3 +860,35 @@ compilação. Se for preciso paralelizar, é o primeiro candidato.
 4. **M1** (PROTOCOL_V=2) — muda o protocolo IPC: exige autorização antes de começar.
 
 Em paralelo e desde já, na trilha humana: **6.0** (WLAN → cabo nos nós 2–5).
+
+## VI.7 — Ferramentas externas: REA
+
+> **O que é.** REA = **reverse-engineer-anything** — ferramenta **externa**, não faz parte do
+> LUMYX nem de nenhum repositório dele. Pacote npm `rea-agents` **6.8.0**, servidor MCP
+> `rea`, skill `reverse-engineer-anything` v49; catálogo de 229 ferramentas MCP (Ghidra,
+> Hopper, JADX, apktool, browser/Electron, Frida/GDB/Rizin…). Instalado **só no Mac do
+> operador** (Node 26.13.0), usado pelo Claude Code local, Claude Desktop e Codex.
+> Atualização 6.7.0 → 6.8.0 a 2026-11-08 (corrige `compare_web_captures`); relatório em
+> `~/rea-setup/update-6.8.0-2026-11-08.txt`: `binary_session alignment=aligned`, 0 FAIL.
+> **[RELATADO PELO OPERADOR]** — sessões na nuvem não têm o REA; nada aqui foi medido por
+> elas.
+
+### Papel por marco
+
+| Marco | Papel do REA | Ferramentas | Limite |
+|---|---|---|---|
+| M0, M1, M2, M3, M5, M7, M8 | **nenhum** | — | M3: fps WebGPU **não vale** em browser headless — continua 3.7 (🔵 GPU real) |
+| **M4** — Console | regressão **antes/depois** de cada PR do console: DOM, rede, WebSocket | `compare_web_captures`, `compare_web_screenshots` | evidência **complementar, nunca gate** — o gate continua o do ADR-0028 / CI |
+| **M6** — Rig | **limitado**: análise de pcap de sACN/Art-Net/DDP | — | só em **host Linux**; indisponível no Mac. A medição física continua 🔵 humana |
+| **M9** — Distribuição | auditar **assinatura** e **reprodutibilidade** dos binários de release (9.2) | `inspect_rust_binary`, `inspect_signature`, `compare_artifacts` | complementa o cosign; não o substitui |
+| Referência FPP / OLA / xLights | **de reserva** | — | são open source: **fonte, doc e testes primeiro** |
+| Concorrente fechado (Light Balance) | fase futura | — | só com **autorização do operador** e respeitando a licença |
+
+### Regras
+
+1. **Fonte antes de RE.** Se existe código, doc ou teste, lê-se isso primeiro.
+2. **Saída do REA é evidência, nunca autoridade.** Não fecha TD, não fecha critério C1–C9.
+3. **Não substitui** `cargo test`, `clippy`, nem controlo negativo.
+4. **Nunca carimba hardware** — `NaoMedido ≠ Pass` continua a valer.
+5. **Nada muda o LUMYX** a partir de um achado do REA sem passar pela constituição
+   (`lumyx-system-architect`) **e** pela autorização do operador.
