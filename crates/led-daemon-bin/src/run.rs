@@ -723,4 +723,39 @@ mod tests {
         assert_eq!(out.final_position_ms, 0, "Tick fora de Playing é inerte (F1)");
         assert_eq!(sleeps.len(), 3, "mas o laço continua a respeitar a cadência");
     }
+
+    /// **G1 (falsificador R8.5c v3, ronda 8b): com `--output` a guarda é SEMPRE a real.** Tabela sobre TODOS os campos
+    /// da `Config` que podem variar por execução: output vazio/1/2 alvos × `--assume-no-wifi` × perfil × integridade ×
+    /// autoplay × exit_on_finish × max_ticks. Um atalho «com o override, a guarda permissiva» (ou qualquer outro campo a
+    /// escolher a guarda) arma com o WiFi ativo e o journal diz `network_checked`. Sem saída, nenhum frame deixa o
+    /// processo e a guarda é a permissiva — também fixado, para a tabela ser a regra inteira.
+    #[test]
+    fn g1_guarda_para_com_saida_e_sempre_a_real_em_todas_as_combinacoes() {
+        let real = WifiBlockGuard.name();
+        let permissiva = PermissiveGuard.name();
+        let flag = crate::preflight::AssumeNoWifi::da_linha_de_comando(&["--assume-no-wifi"]);
+        assert!(flag.is_some(), "premissa: o token do override existe");
+        let saidas: [Vec<String>; 3] = [Vec::new(), vec!["192.0.2.10".into()], vec!["192.0.2.10".into(), "ddp://192.0.2.11:4048".into()]];
+        let mut casos = 0usize;
+        for output in &saidas {
+            for assume in [None, flag.clone()] {
+                for profile in [None, Some("wled-esp32-ddp".to_string())] {
+                    for integrity in [Integrity::AssumedByOperator, Integrity::NotVerified] {
+                        for autoplay in [false, true] {
+                            for exit_on_finish in [false, true] {
+                                for max_ticks in [None, Some(1)] {
+                                    let c = Config { tick_ms: 20, max_ticks, autoplay, exit_on_finish, integrity,
+                                        output: output.clone(), profile: profile.clone(), assume_no_wifi: assume.clone() };
+                                    let esperado = if output.is_empty() { permissiva } else { real };
+                                    assert_eq!(guarda_para(&c).name(), esperado, "{c:?}");
+                                    casos += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(casos, 3 * 2 * 2 * 2 * 2 * 2 * 2, "a tabela é exaustiva nos campos que variam");
+    }
 }

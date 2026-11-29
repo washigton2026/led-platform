@@ -679,7 +679,9 @@ fn o_binario_com_saida_consulta_a_guarda_real_nos_dois_modos() {
     let show = escrever("td029-guarda-real.lumyx");
     let sock = std::env::temp_dir().join(format!("lumyx-td029-gr-{}.sock", std::process::id()));
     let sock = sock.to_str().unwrap().to_string();
-    for extra in [vec![], vec!["--socket", sock.as_str()]] {
+    // G1 (ronda 8b): também COM `--assume-no-wifi` — um atalho «com o override, a guarda permissiva» passava em tudo.
+    for (extra, com_flag) in [(vec![], false), (vec!["--socket", sock.as_str()], false),
+                              (vec!["--assume-no-wifi"], true), (vec!["--socket", sock.as_str(), "--assume-no-wifi"], true)] {
         let mut args = vec![show.as_str(), "--output", ALVO, "--profile", PRESET, "--assume-integrity",
                             "--max-ticks", "2", "--tick-ms", "25"];
         args.extend(extra.iter().copied());
@@ -693,12 +695,16 @@ fn o_binario_com_saida_consulta_a_guarda_real_nos_dois_modos() {
             .iter()
             .map(|n| contar(&j, n))
             .sum::<usize>();
-        assert_eq!(rede, 1, "premissa: o pré-voo de rede correu uma vez ({extra:?}):\n{j}");
+        let rede = rede + if com_flag { contar(&j, "network_assumed_by_operator") } else { 0 };
+        assert!(rede >= 1, "premissa: o pré-voo de rede correu ({extra:?}):\n{j}");
+        if !com_flag { assert_eq!(rede, 1, "premissa: o pré-voo de rede correu uma vez ({extra:?}):\n{j}"); }
         assert!(!j.contains("PermissiveGuard"), "com --output a guarda tem de ser a real ({extra:?}):\n{j}");
-        // Sem a flag, o override NUNCA aparece (MR4/MR5: o `run`/`run_with_control` a ligá-lo sozinhos).
-        // Discrimina onde a guarda real não reprova por WiFi (CI sem WiFi → `override_unused`).
-        assert_eq!(contar(&j, "network_override_unused") + contar(&j, "network_assumed_by_operator"), 0,
-                   "sem --assume-no-wifi não pode haver override ({extra:?}):\n{j}");
+        if !com_flag {
+            // Sem a flag, o override NUNCA aparece (MR4/MR5: o `run`/`run_with_control` a ligá-lo sozinhos).
+            // Discrimina onde a guarda real não reprova por WiFi (CI sem WiFi → `override_unused`).
+            assert_eq!(contar(&j, "network_override_unused") + contar(&j, "network_assumed_by_operator"), 0,
+                       "sem --assume-no-wifi não pode haver override ({extra:?}):\n{j}");
+        }
     }
 }
 

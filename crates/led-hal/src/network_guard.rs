@@ -1520,6 +1520,53 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
             probe: "ifconfig", error: "estado WiFi indeterminado: en0=ifconfig com exit != 0".into() }));
     }
 
+    /// **A regra da classe S1 (falsificador R8.5c v3, rondas 8 e 8b): QUALQUER saída que não seja sucesso falha
+    /// fechado, em cada adaptador que lê um `ExitStatus`.** Tabela de exits {1, 2, 4, 5, 10, 127, 255} (o `networksetup`
+    /// real sai com 4, 5 e 10; o `ifconfig` com 1; 127 = comando não encontrado pelo shell; 255 = o máximo) e, em
+    /// unix, o processo morto por sinal 9 (`code() == None`). `networksetup` → `ProbeFailed` com o Display do próprio
+    /// exit, com stdout vazio, com a lista inteira ou cortada antes do Wi-Fi; `ifconfig` → `Some((false, stdout))`, e a
+    /// regra inteira dá INDETERMINADO, nunca `Ok` nem `WifiActive`. Mata S1a/S1b/S1e/S1j: uma leitura do exit que só
+    /// conhecesse o 0 e o 1, ou que tomasse um código desconhecido ou ausente por sucesso. É o `required_test` do fecho.
+    #[test]
+    fn r85c_s1_tabela_de_exits_falha_fechada_em_cada_adaptador() {
+        // Em unix, também o processo morto por sinal 9; no Windows não há morte por sinal.
+        let sinais: Vec<std::process::ExitStatus> = {
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                let sinal = std::process::ExitStatus::from_raw(9);
+                assert_eq!(sinal.code(), None, "pré-condição: morto por sinal");
+                vec![sinal]
+            }
+            #[cfg(not(unix))]
+            {
+                Vec::new()
+            }
+        };
+        let estados: Vec<std::process::ExitStatus> =
+            [1, 2, 4, 5, 10, 127, 255].into_iter().map(estado_de_saida).chain(sinais).collect();
+        let antes_do_wifi: String = NS_COM_WIFI.lines().take_while(|l| !l.contains("Wi-Fi")).map(|l| format!("{l}\n")).collect();
+        assert!(!antes_do_wifi.is_empty() && !antes_do_wifi.contains("Wi-Fi"), "pré-condição: a lista cortada não tem o Wi-Fi");
+        for st in estados {
+            assert!(!st.success(), "pré-condição: {st} não é sucesso");
+            let saida = |stdout: &str| -> std::io::Result<std::process::Output> {
+                Ok(std::process::Output { status: st, stdout: stdout.as_bytes().to_vec(), stderr: Vec::new() })
+            };
+            for out in ["", NS_COM_WIFI, antes_do_wifi.as_str()] {
+                assert_eq!(portas_da_corrida(saida(out)), Err(NetworkPolicyError::ProbeFailed {
+                    probe: "networksetup -listallhardwareports", error: format!("exit status {st}") }), "{st} com stdout {out:?}");
+            }
+            let r = probe_macos_com(|| portas_da_corrida(saida(&antes_do_wifi)), |i| panic!("{st}: não se consulta o ifconfig de {i}"));
+            assert!(matches!(r, Err(NetworkPolicyError::ProbeFailed { probe: "networksetup -listallhardwareports", .. })), "{st}: {r:?}");
+            for out in ["", IFC_EN0_ATIVA, IFC_EN0_WIFI_OFF, IFC_INATIVA] {
+                assert_eq!(ifconfig_da_corrida(saida(out)), Some((false, out.to_string())), "{st} com stdout {out:?}");
+                let r = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")), |_| ifconfig_da_corrida(saida(out)));
+                assert_eq!(r, Err(NetworkPolicyError::ProbeFailed {
+                    probe: "ifconfig", error: "estado WiFi indeterminado: en0=ifconfig com exit != 0".into() }), "{st} com stdout {out:?}");
+            }
+        }
+    }
+
     /// Os adaptadores reais de produção são EXATAMENTE «correr o comando + a função pura testada acima» (AST).
     #[test]
     fn r85c_a_adaptadores_sao_so_a_corrida() {
