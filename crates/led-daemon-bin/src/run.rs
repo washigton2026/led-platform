@@ -735,7 +735,12 @@ mod tests {
         let permissiva = PermissiveGuard.name();
         let flag = crate::preflight::AssumeNoWifi::da_linha_de_comando(&["--assume-no-wifi"]);
         assert!(flag.is_some(), "premissa: o token do override existe");
-        let saidas: [Vec<String>; 3] = [Vec::new(), vec!["192.0.2.10".into()], vec!["192.0.2.10".into(), "ddp://192.0.2.11:4048".into()]];
+        // Ronda 8c (G1L/G1F): também saídas SÓ de loopback e rigs mistos nas duas ordens — com qualquer saída a guarda
+        // é a real, seja qual for o alvo (o critério de loopback é do pré-voo, não da escolha da guarda).
+        let v = |alvos: &[&str]| alvos.iter().map(|a| a.to_string()).collect::<Vec<String>>();
+        let saidas: [Vec<String>; 9] = [Vec::new(), v(&["192.0.2.10"]), v(&["192.0.2.10", "ddp://192.0.2.11:4048"]),
+            v(&["127.0.0.1"]), v(&["ddp://127.0.0.1:4048"]), v(&["localhost"]), v(&["::1"]),
+            v(&["127.0.0.1", "192.0.2.10"]), v(&["192.0.2.10", "127.0.0.1"])];
         let mut casos = 0usize;
         for output in &saidas {
             for assume in [None, flag.clone()] {
@@ -756,6 +761,154 @@ mod tests {
                 }
             }
         }
-        assert_eq!(casos, 3 * 2 * 2 * 2 * 2 * 2 * 2, "a tabela é exaustiva nos campos que variam");
+        assert_eq!(casos, 9 * 2 * 2 * 2 * 2 * 2 * 2, "a tabela é exaustiva nos campos que variam");
+    }
+
+    /// **Classe G1 por estrutura (falsificador ronda 8c; accept R8.5c v3, adenda 2).** A tabela acima prova o
+    /// `guarda_para`; isto prova que é o ÚNICO caminho para uma guarda: (a) `PermissiveGuard`/`WifiBlockGuard` só
+    /// aparecem no `use` do topo e dentro do `guarda_para` (caminhos, tipos e tokens de macros); (b) o `guarda_para` é
+    /// fixado por igualdade estrutural; (c) as 2 chamadas — `run` e `run_with_control` — são exatamente
+    /// `let guard = guarda_para(cfg);` seguido do `_com` com `&*guard`, sem outra ligação nem atribuição a `guard`.
+    /// G1M/G1A/G1I (decidir a guarda pelo show inicial, autoplay ou integridade) e G1L/G1F (pelo conteúdo do
+    /// `output`) reprovam aqui.
+    #[test]
+    fn g1_a_guarda_so_nasce_no_guarda_para_e_os_dois_chamadores_sao_exatos() {
+        verificar_guarda(&syn::parse_file(include_str!("run.rs")).expect("run.rs é Rust válido"));
+    }
+
+    /// Controlo negativo do estrutural (KB-012): os 5 sobreviventes da ronda 8c e o G1 da 8b, nas formas EXATAS em que
+    /// sobreviveram (`r8c-rep/runs/*/mutacao.diff`), aplicados a este fonte, TÊM de reprovar.
+    #[test]
+    fn g1_o_estrutural_ve_as_formas_da_ronda_8c() {
+        let base = include_str!("run.rs");
+        let gp = "    if !cfg.output.is_empty() {\n        Box::new(WifiBlockGuard)";
+        let rwc = "    let guard = guarda_para(cfg);\n    run_with_control_com(";
+        let iscas: [(&str, &str, &str); 6] = [
+            ("G1L", gp, "    let local = cfg.output.iter().any(|o| o.contains(\"127.0.0.1\") || o.contains(\"localhost\"));\n    if !cfg.output.is_empty() && !local {\n        Box::new(WifiBlockGuard)"),
+            ("G1F", gp, "    if !cfg.output.is_empty() && !cfg.output[0].starts_with(\"127.\") {\n        Box::new(WifiBlockGuard)"),
+            ("G1M", rwc, "    let guard: Box<dyn NetworkGuard> = if inicial.is_some() { guarda_para(cfg) } else { Box::new(PermissiveGuard) };\n    run_with_control_com("),
+            ("G1A", rwc, "    let guard: Box<dyn NetworkGuard> = if cfg.autoplay { guarda_para(cfg) } else { Box::new(PermissiveGuard) };\n    run_with_control_com("),
+            ("G1I", rwc, "    let guard: Box<dyn NetworkGuard> = if cfg.integrity == Integrity::AssumedByOperator { guarda_para(cfg) } else { Box::new(PermissiveGuard) };\n    run_with_control_com("),
+            ("G1", gp, "    if !cfg.output.is_empty() && cfg.assume_no_wifi.is_none() {\n        Box::new(WifiBlockGuard)"),
+        ];
+        for (id, antigo, novo) in iscas {
+            assert_eq!(base.matches(antigo).count(), 1, "{id}: âncora não única");
+            let f = syn::parse_file(&base.replacen(antigo, novo, 1)).unwrap_or_else(|e| panic!("{id}: a isca não é Rust válido: {e}"));
+            let reprovou = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| verificar_guarda(&f))).is_err();
+            assert!(reprovou, "{id}: o estrutural não viu a isca");
+        }
+    }
+
+    fn tokens(t: &impl quote::ToTokens) -> String { t.to_token_stream().to_string() }
+
+    /// Os identificadores de um texto de tokens (palavras de `[A-Za-z0-9_]`). Usado nos tokens de macros e padrões.
+    fn palavras(t: &str) -> impl Iterator<Item = &str> {
+        t.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|p| !p.is_empty())
+    }
+
+    fn e_cfg_test(attrs: &[syn::Attribute]) -> bool {
+        attrs.iter().any(|a| a.path().is_ident("cfg") && tokens(&a.meta) == "cfg (test)")
+    }
+
+    /// (a), (b) e (c) do estrutural do G1 sobre a produção de `f` (tudo fora de `#[cfg(test)]`, a qualquer profundidade).
+    fn verificar_guarda(f: &syn::File) {
+        use syn::visit::Visit;
+        const GUARDAS: [&str; 2] = ["PermissiveGuard", "WifiBlockGuard"];
+        #[derive(Default)]
+        struct V {
+            /// Ocorrências de `PermissiveGuard`/`WifiBlockGuard` fora do `use` do topo e do `guarda_para`, com o sítio.
+            fora: Vec<String>,
+            use_led_hal: Vec<String>,
+            impl_guard: usize,
+            /// Cada `fn` de produção, por nome: o item inteiro sem `#[doc]`, como tokens.
+            fns: std::collections::BTreeMap<String, Vec<String>>,
+            /// A `fn` onde está cada ocorrência de `guarda_para` (fora a própria definição).
+            chamadas: Vec<String>,
+            lets_guard: usize,
+            assign_guard: usize,
+            fn_atual: Vec<String>,
+        }
+        impl V {
+            fn sitio(&self) -> String { self.fn_atual.last().cloned().unwrap_or_else(|| "<item>".into()) }
+            fn conta(&mut self, nome: &str, onde: String) {
+                if GUARDAS.contains(&nome) && !self.fn_atual.iter().any(|n| n == "guarda_para") { self.fora.push(onde.clone()); }
+                if nome == "guarda_para" { self.chamadas.push(self.sitio()); }
+            }
+        }
+        impl<'ast> Visit<'ast> for V {
+            fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+                if !e_cfg_test(&m.attrs) { syn::visit::visit_item_mod(self, m); }
+            }
+            fn visit_item_fn(&mut self, x: &'ast syn::ItemFn) {
+                let mut sem_doc = x.clone();
+                sem_doc.attrs.retain(|a| !a.path().is_ident("doc"));
+                self.fns.entry(x.sig.ident.to_string()).or_default().push(tokens(&sem_doc));
+                self.fn_atual.push(x.sig.ident.to_string());
+                syn::visit::visit_item_fn(self, x);
+                self.fn_atual.pop();
+            }
+            fn visit_impl_item_fn(&mut self, x: &'ast syn::ImplItemFn) {
+                self.fn_atual.push(x.sig.ident.to_string());
+                syn::visit::visit_impl_item_fn(self, x);
+                self.fn_atual.pop();
+            }
+            fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+                if let Some((_, p, _)) = &i.trait_ {
+                    if p.segments.last().is_some_and(|s| s.ident == "NetworkGuard") { self.impl_guard += 1; }
+                }
+                syn::visit::visit_item_impl(self, i);
+            }
+            // Um `use` não é visitado por dentro: o do led_hal é fixado como texto (sem `as`, sem `*`), e qualquer outro
+            // que nomeie uma guarda conta como «fora».
+            fn visit_item_use(&mut self, u: &'ast syn::ItemUse) {
+                let t = tokens(u);
+                if t.contains("led_hal") { self.use_led_hal.push(t); }
+                else if palavras(&t).any(|p| GUARDAS.contains(&p)) { self.fora.push(format!("{}: {t}", self.sitio())); }
+            }
+            fn visit_path(&mut self, p: &'ast syn::Path) {
+                for s in &p.segments { self.conta(&s.ident.to_string(), format!("{}: {}", self.sitio(), tokens(p))); }
+                syn::visit::visit_path(self, p);
+            }
+            // Os tokens de uma macro não são uma árvore para o syn: procura-se cada identificador, recursivamente.
+            fn visit_macro(&mut self, m: &'ast syn::Macro) {
+                let t = tokens(&m.tokens);
+                for p in palavras(&t) { self.conta(p, format!("{}: macro {}!", self.sitio(), tokens(&m.path))); }
+                let compacto = t.replace(' ', "");
+                if compacto.contains("guard=") && !compacto.contains("guard==") { self.assign_guard += 1; }
+                syn::visit::visit_macro(self, m);
+            }
+            fn visit_local(&mut self, l: &'ast syn::Local) {
+                if palavras(&tokens(&l.pat)).any(|p| p == "guard") { self.lets_guard += 1; }
+                syn::visit::visit_local(self, l);
+            }
+            fn visit_expr_assign(&mut self, a: &'ast syn::ExprAssign) {
+                if palavras(&tokens(&a.left)).any(|p| p == "guard") { self.assign_guard += 1; }
+                syn::visit::visit_expr_assign(self, a);
+            }
+        }
+        let mut v = V::default();
+        v.visit_file(f);
+        assert_eq!(v.fora, Vec::<String>::new(), "(a) guarda construída/nomeada fora do `guarda_para`");
+        assert_eq!(v.use_led_hal, vec!["use led_hal :: { NetworkGuard , PermissiveGuard , WifiBlockGuard } ;".to_string()],
+            "(a) o `use` do led_hal em produção (exato: sem `as`, sem `*`, um só)");
+        assert_eq!(v.impl_guard, 0, "(a) `impl NetworkGuard for …` em produção");
+        assert_eq!(v.fns.get("guarda_para").map(Vec::len), Some(1), "(b) `guarda_para` único em produção");
+        let esperado = "fn guarda_para(cfg: &Config) -> Box<dyn NetworkGuard> { \
+            if !cfg.output.is_empty() { Box::new(WifiBlockGuard) } else { Box::new(PermissiveGuard) } }";
+        assert_eq!(v.fns["guarda_para"][0], tokens(&syn::parse_str::<syn::ItemFn>(esperado).unwrap()), "(b) o `guarda_para`");
+        assert_eq!(v.chamadas, vec!["run".to_string(), "run_with_control".to_string()], "(c) quem nomeia `guarda_para`");
+        assert_eq!(v.lets_guard, 2, "(c) ligações `let guard` em produção");
+        assert_eq!(v.assign_guard, 0, "(c) atribuições a `guard` em produção");
+        for (nome, attrs, corpo) in [
+            ("run", "", "{ let guard = guarda_para(cfg); \
+                run_com(rt, path, desc, cfg, pacer, journal, shutdown, &*guard, &ArtPollPresence) }"),
+            ("run_with_control", "# [cfg (unix)] ", "{ let guard = guarda_para(cfg); \
+                run_with_control_com(rt, inicial, cfg, pacer, journal, shutdown, cp, &*guard, &ArtPollPresence) }"),
+        ] {
+            let fns = v.fns.get(nome).unwrap_or_else(|| panic!("(c) `{nome}` não existe em produção"));
+            assert_eq!(fns.len(), 1, "(c) `{nome}` único em produção");
+            let bloco = tokens(&syn::parse_str::<syn::Block>(corpo).unwrap());
+            assert!(fns[0].starts_with(attrs) && fns[0].ends_with(&bloco), "(c) o corpo de `{nome}`: {}", fns[0]);
+        }
     }
 }
