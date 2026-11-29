@@ -1985,6 +1985,13 @@ progress: |
   LIMITE DECLARADO, classe (b) — sabotagem deliberada (R6-Th: desligar a guarda pelo nome da thread; R6-Um: detetar a
   marca do processo-filho): nenhum teste corrido pelo cargo a exclui por princípio. Mitigação: review_required. O teste
   do BINÁRIO entregue (fora do cargo, ambiente limpo, contra o oráculo) é um TD-DRAFT com accept próprio, depois do #47.
+  Falsificador R8.5c v3 (só testes; produção intocada). Ronda 8 (bc32781): FALSE_GREEN S1a/S1b, um networksetup morto por
+  sinal lido como sucesso → 5533229 (teste de sinal nos 2 adaptadores). Ronda 8b (5533229): FALSE_GREEN G1 (com
+  --assume-no-wifi o daemon usaria a PermissiveGuard) e S1e (exit ≥ 2 tomado por sucesso) → d02da2b: tabela sobre
+  guarda_para (192 casos), o binário real também com a flag, e r85c_s1_tabela_de_exits_falha_fechada_em_cada_adaptador
+  (exits {1,2,4,5,10,127,255} + sinal 9). LIMITE DECLARADO, ponto único: cada mutante S1 cai por 1–2 testes; apagar a
+  tabela de exits reabre a classe (mudança de teste, fora da classe (a)). No fecho: required_test =
+  r85c_s1_tabela_de_exits_falha_fechada_em_cada_adaptador.
 review_required: "Mudanças a crates/led-hal/src/network_guard.rs exigem revisão do proprietário antes do merge (limite da classe (b), accept R8.5c v3 §4). Declarado, não imposto por ferramenta: sem CODEOWNERS (decisão do proprietário, 2026-11-28: o autor não aprova o próprio PR e a main tem enforce_admins)."
 review_by: 2026-12-12
 ```
