@@ -1486,6 +1486,40 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         assert_eq!(sem_wifi, Ok(()));
     }
 
+    /// Um processo morto por SINAL (`code() == None`, `success() == false`) é falha FECHADA em CADA adaptador que lê
+    /// um `ExitStatus` — `portas_da_corrida` e `ifconfig_da_corrida`, os únicos da produção. Mata S1a/S1b do falsificador
+    /// R8.5c v3 (`code().is_some_and(|c| c != 0)` / `code().unwrap_or(0) != 0` tomariam o sinal por sucesso). Só unix: no
+    /// Windows não há morte por sinal, e o teste inteiro é sobre ela.
+    #[cfg(unix)]
+    #[test]
+    fn r85c_s1_processo_morto_por_sinal_e_falha_fechada_em_cada_adaptador() {
+        use std::os::unix::process::ExitStatusExt;
+        let sinal = std::process::ExitStatus::from_raw(9); // SIGKILL
+        assert_eq!(sinal.code(), None, "pré-condição: morto por sinal, sem código de saída");
+        assert!(!sinal.success(), "pré-condição: um sinal não é sucesso");
+        let morto = |stdout: &str| -> std::io::Result<std::process::Output> {
+            Ok(std::process::Output { status: sinal, stdout: stdout.as_bytes().to_vec(), stderr: Vec::new() })
+        };
+        // networksetup morto: ProbeFailed, com stdout vazio, com a lista inteira, ou cortado ANTES do bloco Wi-Fi
+        let antes_do_wifi: String = NS_COM_WIFI.lines().take_while(|l| !l.contains("Wi-Fi")).map(|l| format!("{l}\n")).collect();
+        assert!(!antes_do_wifi.contains("Wi-Fi") && !antes_do_wifi.is_empty(), "pré-condição: a lista cortada não tem o Wi-Fi");
+        for out in ["", NS_COM_WIFI, antes_do_wifi.as_str()] {
+            assert_eq!(portas_da_corrida(morto(out)), Err(NetworkPolicyError::ProbeFailed {
+                probe: "networksetup -listallhardwareports", error: format!("exit status {sinal}") }), "stdout {out:?}");
+        }
+        // … e a regra inteira não arma: a lista cortada antes do Wi-Fi nunca vira «sem WiFi»
+        let r = probe_macos_com(|| portas_da_corrida(morto(&antes_do_wifi)), |i| panic!("não se consulta o ifconfig de {i}"));
+        assert!(matches!(r, Err(NetworkPolicyError::ProbeFailed { probe: "networksetup -listallhardwareports", .. })), "{r:?}");
+        // ifconfig morto: o exit não-ok nunca se perde, qualquer que seja o stdout
+        for out in ["", IFC_EN0_ATIVA, IFC_INATIVA] {
+            assert_eq!(ifconfig_da_corrida(morto(out)), Some((false, out.to_string())), "stdout {out:?}");
+        }
+        // … e a regra inteira: um ifconfig morto que diga «status: inactive» é INDETERMINADO, nunca Desligada (Ok)
+        let r = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")), |_| ifconfig_da_corrida(morto(IFC_INATIVA)));
+        assert_eq!(r, Err(NetworkPolicyError::ProbeFailed {
+            probe: "ifconfig", error: "estado WiFi indeterminado: en0=ifconfig com exit != 0".into() }));
+    }
+
     /// Os adaptadores reais de produção são EXATAMENTE «correr o comando + a função pura testada acima» (AST).
     #[test]
     fn r85c_a_adaptadores_sao_so_a_corrida() {
