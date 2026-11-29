@@ -765,12 +765,16 @@ mod tests {
     }
 
     /// **Classe G1 por estrutura (falsificador ronda 8c; accept R8.5c v3, adenda 2).** A tabela acima prova o
-    /// `guarda_para`; isto prova que é o ÚNICO caminho para uma guarda: (a) `PermissiveGuard`/`WifiBlockGuard` só
-    /// aparecem no `use` do topo e dentro do `guarda_para` (caminhos, tipos e tokens de macros); (b) o `guarda_para` é
-    /// fixado por igualdade estrutural; (c) as 2 chamadas — `run` e `run_with_control` — são exatamente
+    /// `guarda_para`; isto prova, só sobre o fonte de `run.rs`, QUEM constrói a guarda e COMO os 2 chamadores a obtêm:
+    /// (a) os nomes `PermissiveGuard`/`WifiBlockGuard` só aparecem no `use` do topo e dentro do `guarda_para` (caminhos,
+    /// tipos e tokens de macros), e não há `impl NetworkGuard for` em produção; (b) o `guarda_para` é fixado por
+    /// igualdade estrutural; (c) as 2 chamadas — `run` e `run_with_control` — são exatamente
     /// `let guard = guarda_para(cfg);` seguido do `_com` com `&*guard`, sem outra ligação nem atribuição a `guard`.
     /// G1M/G1A/G1I (decidir a guarda pelo show inicial, autoplay ou integridade) e G1L/G1F (pelo conteúdo do
     /// `output`) reprovam aqui.
+    /// NÃO prova (falsificador ronda 8d, accept v3 adenda 3): o que entra no pré-voo — filtrar a saída do palco antes
+    /// do `preflight` salta-o sem trocar a guarda (K8–K11, TD-040); guardas vindas de outros ficheiros (FM1: `main.rs`
+    /// a chamar o `_com`); nem um impostor sob outro nome que se faça passar pela guarda real (classe (b)).
     #[test]
     fn g1_a_guarda_so_nasce_no_guarda_para_e_os_dois_chamadores_sao_exatos() {
         verificar_guarda(&syn::parse_file(include_str!("run.rs")).expect("run.rs é Rust válido"));

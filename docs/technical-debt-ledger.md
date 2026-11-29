@@ -1999,6 +1999,11 @@ progress: |
   molde do probe_wifi — teste syn sobre run.rs: (a) as guardas só nascem no guarda_para; (b) guarda_para fixado por
   igualdade estrutural; (c) os 2 chamadores exatamente `let guard = guarda_para(cfg);` + `&*guard`. A tabela do
   guarda_para ganha rigs só loopback e mistos nas 2 ordens (576 casos). run.rs entra nos source_files. Só testes.
+  Ronda 8d (abe35b8, 2026-11-29): FALSE_GREEN, 4 DENTRO (K8–K11: o pré-voo é saltado, filtrando a saída do palco antes
+  do preflight; a guarda não é trocada). Fechos anteriores todos vermelhos. DECISÃO A do proprietário (accept v3 adenda
+  3, sha 46e17512…598e): o ciclo de mutações PARA (critério de paragem: DENTRO em 4 rondas seguidas) e o R8.5c entra no
+  #47; K8–K11 → TD-040 (correção no ponto de efeito, accept próprio, depois do #47). Verifier dispensado sobre o commit
+  final (docstring + ledger); a ronda 7 foi sobre bc32781.
 review_required: "Mudanças a crates/led-hal/src/network_guard.rs exigem revisão do proprietário antes do merge (limite da classe (b), accept R8.5c v3 §4). Declarado, não imposto por ferramenta: sem CODEOWNERS (decisão do proprietário, 2026-11-28: o autor não aprova o próprio PR e a main tem enforce_admins)."
 review_by: 2026-12-12
 ```
@@ -2487,5 +2492,46 @@ required_fix: |
 falsification_required: |
   Com um show_report.json antigo presente e o led-demo impedido de o escrever, a P10d tem de ficar VERMELHA.
   Numa worktree nova, sem ficheiro prévio, a P10d tem de ficar VERDE.
+review_by: 2026-12-31
+```
+
+---
+
+## TD-040 — O pré-voo do daemon pode ser saltado por uma regressão no `run.rs` sem que os testes reprovem (K8–K11 da ronda 8d)
+
+```yaml
+td_id:     TD-040
+title:     "O pré-voo do daemon pode ser saltado por uma regressão no run.rs sem que os testes reprovem: filtrar a saída do palco antes do `preflight` (K8–K11 da ronda 8d do falsificador R8.5c) deixa o pré-voo vácuo e o show arma e toca com WiFi ativo, com o gate inteiro verde"
+severity:  High
+status:    open
+origin:    "Falsificador R8.5c v3, ronda 8d sobre abe35b8 (2026-11-29, ~/lumyx-evidence/2026-11-28-td029/r8d/FALSIFIER.md, sha256 6450d2d4…c343): FALSE_GREEN, 4 DENTRO da classe (a). Declarado como dívida pelo proprietário (decisão A, accept v3 adenda 3, sha256 46e17512…598e): o ciclo de mutações do TD-029 para e o R8.5c entra no #47 com estes 4 abertos. Área do ADR-0005."
+source_files: crates/led-daemon-bin/src/run.rs, crates/led-daemon-bin/src/preflight.rs, crates/led-hal/src/network_guard.rs
+context: |
+  O código atual está certo: no abe35b8, o binário real com o en0 ativo recusa (`network_refused`) em todos os
+  cenários abaixo. O que falta é força dos testes: estas mutações do run.rs passam o gate inteiro (1262/0/10, clippy 0
+  no host e com x86_64-pc-windows-gnu) e, no binário real, armam e tocam (journal: `preflight_vacuous` «sem --output» ao
+  lado de `output_open`). Medido só software_sent (TEST-NET-1), não hardware_received.
+    K8  apply_ipc, pré-voo do load: `stage.as_ref().filter(|_| !<algum alvo loopback>)` — rig misto, nas 2 ordens;
+    K9  run_with_control_com, show inicial: o mesmo filtro no `preflight_e_registar` — `--socket` + show + rig misto;
+    K10 apply_ipc: `filter(|_| !cfg.output[0].starts_with("127."))` — loopback primeiro;
+    K11 apply_ipc: `filter(|_| cfg.integrity == Integrity::AssumedByOperator)` — modo ledctl sem --assume-integrity.
+  São o G1L/G1F/G1I da ronda 8c deslocados do `guarda_para` para o ARGUMENTO do pré-voo. O estrutural da adenda 2
+  (`g1_a_guarda_so_nasce_no_guarda_para_e_os_dois_chamadores_sao_exatos`) fixa quem constrói a guarda, não o que entra
+  no pré-voo. Os testes de guarda injetada (`sonda_de_rede.rs`) usam sempre AssumedByOperator e só alvos de rede.
+  Padrão: DENTRO da classe (a) em 4 rondas seguidas (8, 8b, 8c, 8d), fechados por exemplo e não por classe — mais testes
+  sobre a orquestração deslocam o próximo sobrevivente; por isso a correção é de fronteira, não de teste.
+impact: |
+  Hoje nenhum: o comportamento recusa. Uma regressão futura no run.rs (um filtro, um atalho «loopback não tem fio», uma
+  condição de integridade) reabriria o show sobre WiFi ativo — o que o ADR-0005 proíbe — com a CI verde e o journal a
+  registar um pré-voo vácuo em vez de uma recusa.
+required_fix: |
+  Mudar a fronteira para o PONTO DE EFEITO: abrir uma saída de rede exige uma prova, em forma de tipo, que só a
+  WifiBlockGuard emite depois de um check com sucesso (sem construtor público; o override do operador produz uma prova
+  distinta e registada). Contornar a orquestração — saltar ou esvaziar o pré-voo — deixa de compilar. Toca no ADR-0005
+  e no led-hal (produção): accept próprio, aprovado pelo proprietário, DEPOIS do merge do #47.
+falsification_required: |
+  K8–K11 nas formas exatas da ronda 8d (r8d/runs/K8…K11/mutacao.diff) deixam de compilar (`error[E`) ou ficam vermelhos
+  por `panicked at`; o mesmo para G1L/G1F/G1M/G1A/G1I (ronda 8c) e para um filtro novo sobre qualquer campo da Config.
+  Controlo negativo: uma saída de rede aberta sem a prova não compila.
 review_by: 2026-12-31
 ```
