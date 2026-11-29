@@ -1826,7 +1826,7 @@ title:     "A guarda do ADR-0005 em Linux (`probe_linux`, led-hal/src/network_gu
 severity:  High
 status:    open
 origin:    "ROADMAP 0.8 (candidato) e plano consolidado 0.H; recon e falsificacao (agente separado) a 2026-10-04, por leitura do codigo — nao executado em Linux real. Severidade High decidida pelo operador: guarda de seguranca fail-open."
-source_files: crates/led-hal/src/network_guard.rs, crates/led-daemon-bin/src/preflight.rs
+source_files: crates/led-hal/src/network_guard.rs, crates/led-daemon-bin/src/preflight.rs, crates/led-daemon-bin/src/run.rs
 context: |
   Tres pontos, todos medidos no codigo:
   (1) `probe_linux` (:260) — `if let Ok(state) = fs::read_to_string(&operstate_path)`: uma interface sem fio cujo
@@ -1992,6 +1992,13 @@ progress: |
   (exits {1,2,4,5,10,127,255} + sinal 9). LIMITE DECLARADO, ponto único: cada mutante S1 cai por 1–2 testes; apagar a
   tabela de exits reabre a classe (mudança de teste, fora da classe (a)). No fecho: required_test =
   r85c_s1_tabela_de_exits_falha_fechada_em_cada_adaptador.
+  Ronda 8c (f37f063; a 1.ª corrida, interrompida pelo limite de uso a 2026-11-28, não conta; repetida a 2026-11-29):
+  FALSE_GREEN, 5 DENTRO da classe G1 em run.rs — G1L/G1F (guarda_para decide pelo conteúdo do output: loopback, 1.º
+  alvo) e G1M/G1A/G1I (run_with_control escolhe a PermissiveGuard sem show inicial, sem autoplay ou sem integridade).
+  FRONTEIRA MUDADA pelo proprietário (accept v3 adenda 2, sha 5e0ffe22…4f13): a classe G1 passa a prova ESTRUTURAL, no
+  molde do probe_wifi — teste syn sobre run.rs: (a) as guardas só nascem no guarda_para; (b) guarda_para fixado por
+  igualdade estrutural; (c) os 2 chamadores exatamente `let guard = guarda_para(cfg);` + `&*guard`. A tabela do
+  guarda_para ganha rigs só loopback e mistos nas 2 ordens (576 casos). run.rs entra nos source_files. Só testes.
 review_required: "Mudanças a crates/led-hal/src/network_guard.rs exigem revisão do proprietário antes do merge (limite da classe (b), accept R8.5c v3 §4). Declarado, não imposto por ferramenta: sem CODEOWNERS (decisão do proprietário, 2026-11-28: o autor não aprova o próprio PR e a main tem enforce_admins)."
 review_by: 2026-12-12
 ```
