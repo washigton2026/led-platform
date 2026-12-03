@@ -2511,6 +2511,13 @@ context: |
   cenários abaixo. O que falta é força dos testes: estas mutações do run.rs passam o gate inteiro (1262/0/10, clippy 0
   no host e com x86_64-pc-windows-gnu) e, no binário real, armam e tocam (journal: `preflight_vacuous` «sem --output» ao
   lado de `output_open`). Medido só software_sent (TEST-NET-1), não hardware_received.
+  Plataformas medidas:
+  - Gate (os K8–K11 sobrevivem):
+    - macOS x86_64 (r8d, abe35b8);
+    - Linux ubuntu-24.04 (CI run 47113213543, PR #77 de medição, sobre 9c7926e): 1258/0/10, clippy 0;
+      ~/lumyx-evidence/2026-11-28-td029/ci-79dd1b2/TABELA.md.
+  - Binário real a armar e tocar: só macOS.
+  - Windows: só o clippy cruzado (lint); os testes, NOT_MEASURED.
     K8  apply_ipc, pré-voo do load: `stage.as_ref().filter(|_| !<algum alvo loopback>)` — rig misto, nas 2 ordens;
     K9  run_with_control_com, show inicial: o mesmo filtro no `preflight_e_registar` — `--socket` + show + rig misto;
     K10 apply_ipc: `filter(|_| !cfg.output[0].starts_with("127."))` — loopback primeiro;
@@ -2533,5 +2540,6 @@ falsification_required: |
   K8–K11 nas formas exatas da ronda 8d (r8d/runs/K8…K11/mutacao.diff) deixam de compilar (`error[E`) ou ficam vermelhos
   por `panicked at`; o mesmo para G1L/G1F/G1M/G1A/G1I (ronda 8c) e para um filtro novo sobre qualquer campo da Config.
   Controlo negativo: uma saída de rede aberta sem a prova não compila.
+review_required: "Mudanças a crates/led-hal/src/network_guard.rs, crates/led-daemon-bin/src/run.rs, crates/led-daemon-bin/src/preflight.rs e ao ADR-0005 exigem revisão do proprietário antes do merge: o required_fix toca o led-hal (produção) e o ADR-0005, e o review_required do TD-029 cai quando o TD-029 fechar. Declarado, não imposto por ferramenta: sem CODEOWNERS (decisão do proprietário, 2026-11-28)."
 review_by: 2026-12-31
 ```

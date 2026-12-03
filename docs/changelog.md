@@ -66,6 +66,62 @@ entrada, não estrutural; fica aqui. «estrutural, sem ADR» = não promovida no
 
 ---
 
+### 2026-12-03 — TD-029: CIs do #47 e da medição Linux lidas; falso vermelho do Windows corrigido por classe (CRLF)
+
+**Done.**
+- Ledger-keeper repetido sobre 9c7926e. A 1.ª corrida, interrompida pelo limite de uso, não conta. Resultado: 22
+  achados, 11 Médios, nenhum Alto. Este commit trata 3: o changelog, as contagens de TD do CLAUDE.md, e as
+  plataformas e o `review_required` do TD-040. Os outros ficam para depois, por decisão do proprietário.
+- **Medição Linux**, PR #77 (draft, não mergear), run 47113213543. 11 de 11 batem com o esperado declarado no
+  workflow:
+  - C0: 1258/0/10, N 1268;
+  - K8–K11: gate verde, também em Linux;
+  - L1–L6: vermelhos, com o teste `r85c_*` nomeado.
+- **#47 @ 9c7926e**, run 47113314617: ubuntu 1258/0/10, macOS 1262/0/10, debt gate 38 TD, gate suite 36/36, miri,
+  loom e tsc verdes.
+  - O `test (windows-2025)` reprovou em `g1_o_estrutural_ve_as_formas_da_ronda_8c`: «G1L: âncora não única», 0≠1.
+    É um falso vermelho. O `include_str!` traz CRLF no checkout Windows, e as âncoras de texto levam `\n`.
+- **f3a8ba3**: correção por classe, só em testes.
+  - Os 12 sítios que leem fonte com `include_str!` e procuram texto normalizam com `.replace("\r\n", "\n")`,
+    como o signing.rs:434.
+  - Controlo durável: `as_ancoras_de_texto_sobrevivem_ao_crlf`.
+  - Evidência do TD-015 regenerada (regra 3), com os controlos A, B e C re-executados.
+
+**Invariants verified.**
+- Gates: test 1263/0/10 (110 binários), N 1273, clippy 0, clippy `x86_64-pc-windows-gnu` 0, audit 0 Critical,
+  36/36, 4/4.
+- Controlo de classe: numa cópia com .rs e .toml em CRLF, a 9c7926e dá 341/1/1 (o mesmo teste, a mesma mensagem da
+  CI) e a f3a8ba3 dá 343/0/1. Binários com sha distinto (KB-015).
+- Evidência: `~/lumyx-evidence/2026-12-03-td029-crlf/` (INVENTARIO.md, gates/, crlf-sim/, td015-regen/),
+  `~/lumyx-evidence/2026-11-28-td029/ci-79dd1b2/` e `ci-9c7926e/`.
+
+**Pending.**
+- O Windows real só fica medido na CI depois do push.
+- Fechar o PR #77 sem merge, por ordem do proprietário.
+- As restantes propostas do ledger-keeper (`~/lumyx-evidence/2026-11-28-td029/ledger-keeper-rep/`).
+
+### 2026-11-29 — TD-029: decisão A — o ciclo de mutações para; K8–K11 viram o TD-040 (9c7926e; #47)
+
+**Done.**
+- A ronda 8d do falsificador (abe35b8) deu FALSE_GREEN, com 4 DENTRO da classe (a). São os K8–K11: o pré-voo
+  recebe a saída do palco filtrada (alvo loopback, 1.º alvo ou integridade) e fica vácuo.
+- Era a 4.ª ronda seguida com DENTRO (8, 8b, 8c, 8d), por isso o critério de paragem foi atingido.
+- O proprietário decidiu (accept v3 adenda 3, sha256 46e17512…598e):
+  - o R8.5c entra no #47 com os K8–K11 abertos, como dívida declarada;
+  - TD-040 open, High, com a correção no ponto de efeito: uma prova em forma de tipo que só a `WifiBlockGuard`
+    emite, num accept próprio depois do #47;
+  - o TD-029 continua open.
+- O docstring do estrutural deixa de prometer «o ÚNICO caminho para uma guarda».
+
+**Invariants verified.**
+- O verifier foi dispensado (nível 1). As verificações substitutas:
+  - `git diff -U0 abe35b8` só com comentários e documentos;
+  - audit verde (38 TD, 24 OK, 12 open);
+  - hook normal.
+- Evidência: `~/lumyx-evidence/2026-11-28-td029/impl/9-adenda3/`.
+
+**Pending.** A entrada de 2026-11-29 abaixo («Ronda 8d → STOP sem corrigir») fica superada por esta.
+
 ### 2026-11-29 — TD-029 / R8.5c: a classe G1 passa a prova estrutural (ronda 8c do falsificador; #47, ramo local)
 
 **Done.** Só testes; a produção do `run.rs` fica byte a byte igual a `f37f063`.
