@@ -21,50 +21,174 @@ entrada, não estrutural; fica aqui. «estrutural, sem ADR» = não promovida no
 
 | # | entrada | linha aqui | destino | nota |
 |---|---|---|---|---|
-| D01 | 2026-09-19 | 262 | estrutural, **sem ADR** | a regra (leaf, 5 `unsafe` isolados sob Miri) continua no Crate map do `CLAUDE.md` (linha `led-triple`); ADR por decidir pelo proprietário |
-| D02 | 2026-08-09e | 937 | ADR-0026 §9-quater | `/api/profiles` 501 |
-| D03 | 2026-08-09c | 971 | ADR-0016 | React + TS; tipos gerados (ADR-0027) |
-| D04 | 2026-08-07b | 1290 | local | GS4.2 |
-| D05 | 2026-08-07 | 1310 | local | GS4.1; o blackout é ADR-0017 |
-| D06 | 2026-08-05e | 1332 | ADR-0014 / ADR-0023 | IPC |
-| D07 | 2026-08-05d | 1354 | local | EOF/log do daemon |
-| D08 | 2026-08-05c | 1375 | ADR-0023 | contrato do daemon |
-| D09 | 2026-08-05b | 1406 | local | fragilidade registada |
-| D10 | 2026-08-05 | 1428 | ADR-0023 | crate sem dependências (ADR-0023:86) |
-| D11 | 2026-08-03 | 1450 | ADR-0021 / ADR-0018 | efeitos |
-| D12 | 2026-08-02 | 1475 | ADR-0020 | RGBW subtrativo |
-| D13 | 2026-07-30 | 1493 | local | rig |
-| D14 | 2026-07-29c | 1511 | ADR-0019 | calibração |
-| D15 | 2026-07-29b | 1528 | ADR-0018 | HardwareProfile |
-| D16 | 2026-07-29 | 1544 | ADR-0013 / ADR-0015 / ADR-0016 | UI, preview lossy, spike |
-| D17 | 2026-07-26 | 1556 | local | clippy, M4 |
-| D18 | 2026-07-25 | 1571 | ADR-0011 / ADR-0012 | RGBW no mapper, saída adiada |
-| D19 | 2026-07-23 | 1591 | local | certificação WiFi |
-| D20 | 2026-07-20 | 1613 | ADR-0005 | WiFi ≠ show ao vivo |
-| D21 | 2026-07-11 | 1631 | local | burn-in |
-| D22 | 2026-07-12b | 1645 | local | discovery ArtPoll |
-| D23 | 2026-07-12 | 1665 | ADR-0004 | verificação pinned |
-| D24 | 2026-07-11b | 1685 | KB-013 | exit sem pipe — também em Regras de trabalho do `CLAUDE.md` |
-| D25 | 2026-07-11 | 1705 | ADR-0007 | baseline SemVer commitado |
-| D26 | 2026-07-09f | 1726 | local | cosign; KB-013/014 |
-| D27 | 2026-07-09e | 1744 | local | robot show |
-| D28 | 2026-07-09d | 1762 | local | DDP fora do Hal; multi-controlador é ADR-0029 |
-| D29 | 2026-07-09c | 1788 | local | chaos, net_time |
-| D30 | 2026-07-09b | 1814 | local | xLights, ed25519 |
-| D31 | 2026-07-09 | 1830 | local | ArtNet |
-| D32 | 2026-06-28 | 1890 | ADR-0007 / ADR-0006 | Provenance `Option`; DroneBridge só hints |
-| D33 | 2026-06-26 | 1916 | local | parâmetros |
-| D34 | 2026-06-25 | 1948 | ADR-0005 | WifiBlockGuard (o `ProbeUnavailable` foi redefinido pelo TD-029) |
-| D35 | 2026-06-19 | 1984 | KB-012 + docstring de `scripts/audit_gate.py` | campos obrigatórios do `closed` |
-| D36 | 2026-06-19 | 2020 | ADR-0002 (superado) | o `arc-swap` saiu com o TD-030; KB-011 continua |
-| D37 | 2026-06-18 | 2045 | local | TD-003 |
-| D38 | 2026-06-17 | 2076 | local | o ledger é o ficheiro `docs/technical-debt-ledger.md` |
-| D39 | 2026-06-15 | 2156 | ADR-0007:35 | «`led-bridge` é o seam permanente» — também no Crate map do `CLAUDE.md` (linha `led-bridge`) |
-| D40 | 2026-06-10 | 2195 | ADR-0007:35 | divergência v1/v0 aceite e reconciliada no `led-bridge` |
-| D41 | 2026-06-04 | 2221 | local (superado) | «`show.gif` is committed» — revogado pela decisão do proprietário de 2026-11-25 (N1) |
-| D42 | 2026-06-03 | 2280 | ADR-0007 / ADR-0008 | `led-core` neutro; triple buffer — e o DAG no cabeçalho do Crate map |
+| D01 | 2026-09-19 | 330 | estrutural, **sem ADR** | a regra (leaf, 5 `unsafe` isolados sob Miri) continua no Crate map do `CLAUDE.md` (linha `led-triple`); ADR por decidir pelo proprietário |
+| D02 | 2026-08-09e | 1005 | ADR-0026 §9-quater | `/api/profiles` 501 |
+| D03 | 2026-08-09c | 1039 | ADR-0016 | React + TS; tipos gerados (ADR-0027) |
+| D04 | 2026-08-07b | 1358 | local | GS4.2 |
+| D05 | 2026-08-07 | 1378 | local | GS4.1; o blackout é ADR-0017 |
+| D06 | 2026-08-05e | 1400 | ADR-0014 / ADR-0023 | IPC |
+| D07 | 2026-08-05d | 1422 | local | EOF/log do daemon |
+| D08 | 2026-08-05c | 1443 | ADR-0023 | contrato do daemon |
+| D09 | 2026-08-05b | 1474 | local | fragilidade registada |
+| D10 | 2026-08-05 | 1496 | ADR-0023 | crate sem dependências (ADR-0023:86) |
+| D11 | 2026-08-03 | 1518 | ADR-0021 / ADR-0018 | efeitos |
+| D12 | 2026-08-02 | 1543 | ADR-0020 | RGBW subtrativo |
+| D13 | 2026-07-30 | 1561 | local | rig |
+| D14 | 2026-07-29c | 1579 | ADR-0019 | calibração |
+| D15 | 2026-07-29b | 1596 | ADR-0018 | HardwareProfile |
+| D16 | 2026-07-29 | 1612 | ADR-0013 / ADR-0015 / ADR-0016 | UI, preview lossy, spike |
+| D17 | 2026-07-26 | 1624 | local | clippy, M4 |
+| D18 | 2026-07-25 | 1639 | ADR-0011 / ADR-0012 | RGBW no mapper, saída adiada |
+| D19 | 2026-07-23 | 1659 | local | certificação WiFi |
+| D20 | 2026-07-20 | 1681 | ADR-0005 | WiFi ≠ show ao vivo |
+| D21 | 2026-07-11 | 1699 | local | burn-in |
+| D22 | 2026-07-12b | 1713 | local | discovery ArtPoll |
+| D23 | 2026-07-12 | 1733 | ADR-0004 | verificação pinned |
+| D24 | 2026-07-11b | 1753 | KB-013 | exit sem pipe — também em Regras de trabalho do `CLAUDE.md` |
+| D25 | 2026-07-11 | 1773 | ADR-0007 | baseline SemVer commitado |
+| D26 | 2026-07-09f | 1794 | local | cosign; KB-013/014 |
+| D27 | 2026-07-09e | 1812 | local | robot show |
+| D28 | 2026-07-09d | 1830 | local | DDP fora do Hal; multi-controlador é ADR-0029 |
+| D29 | 2026-07-09c | 1856 | local | chaos, net_time |
+| D30 | 2026-07-09b | 1882 | local | xLights, ed25519 |
+| D31 | 2026-07-09 | 1898 | local | ArtNet |
+| D32 | 2026-06-28 | 1958 | ADR-0007 / ADR-0006 | Provenance `Option`; DroneBridge só hints |
+| D33 | 2026-06-26 | 1984 | local | parâmetros |
+| D34 | 2026-06-25 | 2016 | ADR-0005 | WifiBlockGuard (o `ProbeUnavailable` foi redefinido pelo TD-029) |
+| D35 | 2026-06-19 | 2052 | KB-012 + docstring de `scripts/audit_gate.py` | campos obrigatórios do `closed` |
+| D36 | 2026-06-19 | 2088 | ADR-0002 (superado) | o `arc-swap` saiu com o TD-030; KB-011 continua |
+| D37 | 2026-06-18 | 2113 | local | TD-003 |
+| D38 | 2026-06-17 | 2144 | local | o ledger é o ficheiro `docs/technical-debt-ledger.md` |
+| D39 | 2026-06-15 | 2224 | ADR-0007:35 | «`led-bridge` é o seam permanente» — também no Crate map do `CLAUDE.md` (linha `led-bridge`) |
+| D40 | 2026-06-10 | 2263 | ADR-0007:35 | divergência v1/v0 aceite e reconciliada no `led-bridge` |
+| D41 | 2026-06-04 | 2289 | local (superado) | «`show.gif` is committed» — revogado pela decisão do proprietário de 2026-11-25 (N1) |
+| D42 | 2026-06-03 | 2348 | ADR-0007 / ADR-0008 | `led-core` neutro; triple buffer — e o DAG no cabeçalho do Crate map |
 
 ---
+
+### 2026-12-03 — TD-029: CIs do #47 e da medição Linux lidas; falso vermelho do Windows corrigido por classe (CRLF)
+
+**Done.**
+- Ledger-keeper repetido sobre 9c7926e. A 1.ª corrida, interrompida pelo limite de uso, não conta. Resultado: 22
+  achados, 11 Médios, nenhum Alto. Este commit trata 3: o changelog, as contagens de TD do CLAUDE.md, e as
+  plataformas e o `review_required` do TD-040. Os outros ficam para depois, por decisão do proprietário.
+- **Medição Linux**, PR #77 (draft, não mergear), run 47113213543. 11 de 11 batem com o esperado declarado no
+  workflow:
+  - C0: 1258/0/10, N 1268;
+  - K8–K11: gate verde, também em Linux;
+  - L1–L6: vermelhos, com o teste `r85c_*` nomeado.
+- **#47 @ 9c7926e**, run 47113314617: ubuntu 1258/0/10, macOS 1262/0/10, debt gate 38 TD, gate suite 36/36, miri,
+  loom e tsc verdes.
+  - O `test (windows-2025)` reprovou em `g1_o_estrutural_ve_as_formas_da_ronda_8c`: «G1L: âncora não única», 0≠1.
+    É um falso vermelho. O `include_str!` traz CRLF no checkout Windows, e as âncoras de texto levam `\n`.
+- **f3a8ba3**: correção por classe, só em testes.
+  - Os 12 sítios que leem fonte com `include_str!` e procuram texto normalizam com `.replace("\r\n", "\n")`,
+    como o signing.rs:434.
+  - Controlo durável: `as_ancoras_de_texto_sobrevivem_ao_crlf`.
+  - Evidência do TD-015 regenerada (regra 3), com os controlos A, B e C re-executados.
+
+**Invariants verified.**
+- Gates: test 1263/0/10 (110 binários), N 1273, clippy 0, clippy `x86_64-pc-windows-gnu` 0, audit 0 Critical,
+  36/36, 4/4.
+- Controlo de classe: numa cópia com .rs e .toml em CRLF, a 9c7926e dá 341/1/1 (o mesmo teste, a mesma mensagem da
+  CI) e a f3a8ba3 dá 343/0/1. Binários com sha distinto (KB-015).
+- Evidência: `~/lumyx-evidence/2026-12-03-td029-crlf/` (INVENTARIO.md, gates/, crlf-sim/, td015-regen/),
+  `~/lumyx-evidence/2026-11-28-td029/ci-79dd1b2/` e `ci-9c7926e/`.
+
+**Pending.**
+- O Windows real só fica medido na CI depois do push.
+- Fechar o PR #77 sem merge, por ordem do proprietário.
+- As restantes propostas do ledger-keeper (`~/lumyx-evidence/2026-11-28-td029/ledger-keeper-rep/`).
+
+### 2026-11-29 — TD-029: decisão A — o ciclo de mutações para; K8–K11 viram o TD-040 (9c7926e; #47)
+
+**Done.**
+- A ronda 8d do falsificador (abe35b8) deu FALSE_GREEN, com 4 DENTRO da classe (a). São os K8–K11: o pré-voo
+  recebe a saída do palco filtrada (alvo loopback, 1.º alvo ou integridade) e fica vácuo.
+- Era a 4.ª ronda seguida com DENTRO (8, 8b, 8c, 8d), por isso o critério de paragem foi atingido.
+- O proprietário decidiu (accept v3 adenda 3, sha256 46e17512…598e):
+  - o R8.5c entra no #47 com os K8–K11 abertos, como dívida declarada;
+  - TD-040 open, High, com a correção no ponto de efeito: uma prova em forma de tipo que só a `WifiBlockGuard`
+    emite, num accept próprio depois do #47;
+  - o TD-029 continua open.
+- O docstring do estrutural deixa de prometer «o ÚNICO caminho para uma guarda».
+
+**Invariants verified.**
+- O verifier foi dispensado (nível 1). As verificações substitutas:
+  - `git diff -U0 abe35b8` só com comentários e documentos;
+  - audit verde (38 TD, 24 OK, 12 open);
+  - hook normal.
+- Evidência: `~/lumyx-evidence/2026-11-28-td029/impl/9-adenda3/`.
+
+**Pending.** A entrada de 2026-11-29 abaixo («Ronda 8d → STOP sem corrigir») fica superada por esta.
+
+### 2026-11-29 — TD-029 / R8.5c: a classe G1 passa a prova estrutural (ronda 8c do falsificador; #47, ramo local)
+
+**Done.** Só testes; a produção do `run.rs` fica byte a byte igual a `f37f063`.
+- **Ronda 8c** (f37f063; a 1.ª corrida, interrompida pelo limite de uso, não conta): FALSE_GREEN com 5 DENTRO da
+  classe G1 — G1L/G1F (`guarda_para` decide pelo conteúdo do `output`) e G1M/G1A/G1I (`run_with_control` com a
+  `PermissiveGuard` sem show inicial, sem autoplay ou sem integridade).
+- **Fronteira mudada pelo proprietário** (accept v3 adenda 2) → `c20f343`:
+  - `g1_a_guarda_so_nasce_no_guarda_para_e_os_dois_chamadores_sao_exatos` (syn sobre `run.rs`): as guardas só nascem
+    no `guarda_para`; o `guarda_para` por igualdade estrutural; os 2 chamadores exatamente `let guard = guarda_para(cfg);`;
+  - `g1_o_estrutural_ve_as_formas_da_ronda_8c`: controlo negativo interno com as formas exatas;
+  - a tabela do `guarda_para` com rigs só loopback e mistos nas 2 ordens (576 casos);
+  - `syn`/`quote` como dev-deps do led-daemon-bin (já no `Cargo.lock`).
+- Ledger: o `run.rs` entra nos `source_files` do TD-029.
+
+**Invariants verified.** 1272 listados, 1262/0/10, clippy 0, clippy `x86_64-pc-windows-gnu` 0, audit 0 Critical,
+36/36, 4/4. Controlo negativo (cópia do `c20f343`): G1L, G1F, G1M, G1A, G1I, o G1 da 8b e S1a/S1b/S1e/S1j nos 2
+adaptadores vermelhos por `panicked at`, 0 `error[E`; C0 verde antes e depois; 14/14 binários distintos por crate
+(KB-015). Evidência: `~/lumyx-evidence/2026-11-28-td029/impl/7-g1/` e `impl/8-docs/`.
+
+**Pending.**
+- Ronda 8d do falsificador. DENTRO da classe (a) → STOP sem corrigir.
+- Ledger-keeper, medição Linux, push do #47.
+- Limite declarado: o estrutural vê só o `run.rs`.
+
+### 2026-11-28 — TD-029 / R8.5c: as rondas 8 e 8b do falsificador fechadas por testes (#47, ramo local)
+
+**Done.** Só testes; a produção do `network_guard.rs` e do `run.rs` fica intocada.
+- **Ronda 8** (FALSE_GREEN S1a/S1b, um `networksetup` morto por sinal lido como sucesso) → `5533229`: um teste de sinal
+  (`ExitStatusExt::from_raw(9)`) nos 2 adaptadores de produção que leem um `ExitStatus`.
+- **Ronda 8b** (FALSE_GREEN G1 e S1e) → `d02da2b`:
+  - tabela de 192 casos sobre `guarda_para`: com saída, a guarda é sempre a real;
+  - o binário real também com `--assume-no-wifi`, sem «PermissiveGuard» no journal;
+  - `r85c_s1_tabela_de_exits_falha_fechada_em_cada_adaptador` (exits {1, 2, 4, 5, 10, 127, 255} + sinal 9). É o
+    `required_test` proposto para o fecho.
+
+**Invariants verified.** 1270 listados, 1260/0/10, clippy 0, clippy e check `x86_64-pc-windows-gnu` 0, audit 0
+Critical, 36/36, 4/4. Controlo negativo: G1, S1a/S1b/S1e/S1j vermelhos só pelos testes novos; reposto verde; 9
+binários distintos (KB-015). Evidência: `~/lumyx-evidence/2026-11-28-td029/impl/4-s1/` e `impl/5-8b/`.
+
+**Pending.**
+- Ronda 8c do falsificador. Se encontrar algo DENTRO da classe (a): STOP sem corrigir, e decide o proprietário.
+- Ledger-keeper, medição Linux, push do #47.
+- Limite declarado: ponto único de falha da classe S1, a tabela de exits.
+
+### 2026-11-28 — TD-029 / R8.5c v3: merge da main, código de teste por plataforma, ledger (#47, ramo local)
+
+**Done.** Accept R8.5c v3 (sha `03e620dd…`) e a adenda 1 aprovados pelo proprietário. O #47 passa a levar o R8.5c.
+- Merge de `origin/main` (be329e5) em `fix/td-029-r85b`: `8874fc9`, sem conflitos.
+- `aacce43`: só testes; a produção do `network_guard.rs` ficou intocada.
+  - `cfg(unix)` nos 3 testes cujo objeto é um symlink.
+  - Os 2 testes dos adaptadores macOS correm também no Windows: `ExitStatus` da plataforma, mensagem calculada dele.
+  - `cfg(any(macos, linux))` nos helpers de `tests/wifi_guard_real.rs`.
+  - Fixture `ifconfig_en0_wifi_off.txt`: captura do proprietário, com MAC fictício.
+- Ledger do TD-029:
+  - R8.5c v3 e o limite da classe (b) declarados;
+  - `review_required` (o proprietário revê mudanças ao `network_guard.rs`);
+  - `review_by` 2026-12-12.
+
+**Invariants verified.** 1267 listados, 1257/0/10 em macOS, clippy 0. `clippy --target x86_64-pc-windows-gnu
+--all-targets -D warnings` exit 0, com controlo negativo (os 2 testes de novo em `cfg(unix)` → «never used», exit
+101). audit_gate 0 Critical, 36/36, 4/4. Evidência: `~/lumyx-evidence/2026-11-28-td029/impl/`.
+
+**Pending.**
+- Verifier ronda 7, falsificador (com os 2 mutantes da adenda 1), ledger-keeper.
+- Medição Linux num PR que fecha sem merge.
+- Push do #47 e a CI lida job a job: os testes no Windows são NOT_MEASURED até ao job `test (windows-2025)`.
+- O TD-029 continua `open`.
 
 ### 2026-11-28 — TD-039 registado: a P10d do e2e aceita um `show_report.json` antigo (open, Medium)
 

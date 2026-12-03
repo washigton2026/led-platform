@@ -1826,7 +1826,7 @@ title:     "A guarda do ADR-0005 em Linux (`probe_linux`, led-hal/src/network_gu
 severity:  High
 status:    open
 origin:    "ROADMAP 0.8 (candidato) e plano consolidado 0.H; recon e falsificacao (agente separado) a 2026-10-04, por leitura do codigo — nao executado em Linux real. Severidade High decidida pelo operador: guarda de seguranca fail-open."
-source_files: crates/led-hal/src/network_guard.rs, crates/led-daemon-bin/src/preflight.rs
+source_files: crates/led-hal/src/network_guard.rs, crates/led-daemon-bin/src/preflight.rs, crates/led-daemon-bin/src/run.rs
 context: |
   Tres pontos, todos medidos no codigo:
   (1) `probe_linux` (:260) — `if let Ok(state) = fs::read_to_string(&operstate_path)`: uma interface sem fio cujo
@@ -1966,7 +1966,46 @@ progress: |
   Fixtures = o rig real: 5 alvos de rede, discovery ligado/desligado, presenca toda/um calado/um nao sondavel,
   13 payloads reais × 3 nomes de guarda × override → journal verificado linha a linha em 468 pre-voos; e2e com
   5 alvos (6200 px) nos caminhos CLI e IPC. Tabela exaustiva 3×4×2×2 = 48.
-review_by: 2026-10-31
+  R8.5b (#47, 8b99cef; decisões (a)/(b) do operador): por interface, Ativa/Desligada/Indeterminada; indeterminado =
+  sonda falhada (bloqueia; o override permite; nunca desbloqueia WiFi ativo); WiFi = QUALQUER de wireless/, phy80211/,
+  DEVTYPE=wlan, prefixo wl. Ronda 14: FALSE_GREEN — 9 DENTRO, todos lacunas de TESTE (P2, L2–L6, H13, H14b, H11; Linux
+  medido na CI ubuntu-24.04 pelo #48, fechado sem merge).
+  R8.5c (#47; accept v2 aprovado pelo operador, sha 527329b8…67ee): um teste nomeado por sobrevivente (veredito no
+  led-hal + frase do journal pela tabela FRASES no led-daemon-bin); sondas por parâmetro (probe_macos_com,
+  classificar_entradas); estruturais de probe_linux/probe_wifi/RAIZ_SYSFS; teste no /sys real do runner Linux; só
+  diretórios são interfaces (`bonding_masters`). Residual declarado: rádio sem nenhum dos 4 sinais (TD-DRAFT
+  2026-10-09, item da checklist de certificação física). Fecho SÓ com a ronda do falsificador limpa e por ordem.
+  R8.5c v3 (accept v3 sha 03e620dd…4472 + adenda 1 sha 1f155136…9d55, aprovados pelo proprietário a 2026-11-28): o #47
+  passa a levar o R8.5c (não o R8.5b). Correção por classe do FALSE_GREEN do falsificador R8.5c e das 6 rondas do
+  verifier: adaptadores macOS «comando + função pura» com fixtures reais (incl. en0 com o WiFi desligado, capturado
+  pelo proprietário), mapeamento do read_dir, estruturais por AST (syn/quote só dev-deps), guarda real sem cfg(test)
+  em tests/wifi_guard_real.rs (também com ambiente limpo). Merge da main be329e5 (8874fc9); código de teste com o cfg
+  da sua plataforma, e o clippy de Windows -D warnings como detetor (aacce43). Falta: verifier ronda 7, falsificador,
+  ledger-keeper, medição Linux e a CI do #47 lida job a job.
+  LIMITE DECLARADO, classe (b) — sabotagem deliberada (R6-Th: desligar a guarda pelo nome da thread; R6-Um: detetar a
+  marca do processo-filho): nenhum teste corrido pelo cargo a exclui por princípio. Mitigação: review_required. O teste
+  do BINÁRIO entregue (fora do cargo, ambiente limpo, contra o oráculo) é um TD-DRAFT com accept próprio, depois do #47.
+  Falsificador R8.5c v3 (só testes; produção intocada). Ronda 8 (bc32781): FALSE_GREEN S1a/S1b, um networksetup morto por
+  sinal lido como sucesso → 5533229 (teste de sinal nos 2 adaptadores). Ronda 8b (5533229): FALSE_GREEN G1 (com
+  --assume-no-wifi o daemon usaria a PermissiveGuard) e S1e (exit ≥ 2 tomado por sucesso) → d02da2b: tabela sobre
+  guarda_para (192 casos), o binário real também com a flag, e r85c_s1_tabela_de_exits_falha_fechada_em_cada_adaptador
+  (exits {1,2,4,5,10,127,255} + sinal 9). LIMITE DECLARADO, ponto único: cada mutante S1 cai por 1–2 testes; apagar a
+  tabela de exits reabre a classe (mudança de teste, fora da classe (a)). No fecho: required_test =
+  r85c_s1_tabela_de_exits_falha_fechada_em_cada_adaptador.
+  Ronda 8c (f37f063; a 1.ª corrida, interrompida pelo limite de uso a 2026-11-28, não conta; repetida a 2026-11-29):
+  FALSE_GREEN, 5 DENTRO da classe G1 em run.rs — G1L/G1F (guarda_para decide pelo conteúdo do output: loopback, 1.º
+  alvo) e G1M/G1A/G1I (run_with_control escolhe a PermissiveGuard sem show inicial, sem autoplay ou sem integridade).
+  FRONTEIRA MUDADA pelo proprietário (accept v3 adenda 2, sha 5e0ffe22…4f13): a classe G1 passa a prova ESTRUTURAL, no
+  molde do probe_wifi — teste syn sobre run.rs: (a) as guardas só nascem no guarda_para; (b) guarda_para fixado por
+  igualdade estrutural; (c) os 2 chamadores exatamente `let guard = guarda_para(cfg);` + `&*guard`. A tabela do
+  guarda_para ganha rigs só loopback e mistos nas 2 ordens (576 casos). run.rs entra nos source_files. Só testes.
+  Ronda 8d (abe35b8, 2026-11-29): FALSE_GREEN, 4 DENTRO (K8–K11: o pré-voo é saltado, filtrando a saída do palco antes
+  do preflight; a guarda não é trocada). Fechos anteriores todos vermelhos. DECISÃO A do proprietário (accept v3 adenda
+  3, sha 46e17512…598e): o ciclo de mutações PARA (critério de paragem: DENTRO em 4 rondas seguidas) e o R8.5c entra no
+  #47; K8–K11 → TD-040 (correção no ponto de efeito, accept próprio, depois do #47). Verifier dispensado sobre o commit
+  final (docstring + ledger); a ronda 7 foi sobre bc32781.
+review_required: "Mudanças a crates/led-hal/src/network_guard.rs exigem revisão do proprietário antes do merge (limite da classe (b), accept R8.5c v3 §4). Declarado, não imposto por ferramenta: sem CODEOWNERS (decisão do proprietário, 2026-11-28: o autor não aprova o próprio PR e a main tem enforce_admins)."
+review_by: 2026-12-12
 ```
 
 ---
@@ -2453,5 +2492,54 @@ required_fix: |
 falsification_required: |
   Com um show_report.json antigo presente e o led-demo impedido de o escrever, a P10d tem de ficar VERMELHA.
   Numa worktree nova, sem ficheiro prévio, a P10d tem de ficar VERDE.
+review_by: 2026-12-31
+```
+
+---
+
+## TD-040 — O pré-voo do daemon pode ser saltado por uma regressão no `run.rs` sem que os testes reprovem (K8–K11 da ronda 8d)
+
+```yaml
+td_id:     TD-040
+title:     "O pré-voo do daemon pode ser saltado por uma regressão no run.rs sem que os testes reprovem: filtrar a saída do palco antes do `preflight` (K8–K11 da ronda 8d do falsificador R8.5c) deixa o pré-voo vácuo e o show arma e toca com WiFi ativo, com o gate inteiro verde"
+severity:  High
+status:    open
+origin:    "Falsificador R8.5c v3, ronda 8d sobre abe35b8 (2026-11-29, ~/lumyx-evidence/2026-11-28-td029/r8d/FALSIFIER.md, sha256 6450d2d4…c343): FALSE_GREEN, 4 DENTRO da classe (a). Declarado como dívida pelo proprietário (decisão A, accept v3 adenda 3, sha256 46e17512…598e): o ciclo de mutações do TD-029 para e o R8.5c entra no #47 com estes 4 abertos. Área do ADR-0005."
+source_files: crates/led-daemon-bin/src/run.rs, crates/led-daemon-bin/src/preflight.rs, crates/led-hal/src/network_guard.rs
+context: |
+  O código atual está certo: no abe35b8, o binário real com o en0 ativo recusa (`network_refused`) em todos os
+  cenários abaixo. O que falta é força dos testes: estas mutações do run.rs passam o gate inteiro (1262/0/10, clippy 0
+  no host e com x86_64-pc-windows-gnu) e, no binário real, armam e tocam (journal: `preflight_vacuous` «sem --output» ao
+  lado de `output_open`). Medido só software_sent (TEST-NET-1), não hardware_received.
+  Plataformas medidas:
+  - Gate (os K8–K11 sobrevivem):
+    - macOS x86_64 (r8d, abe35b8);
+    - Linux ubuntu-24.04 (CI run 47113213543, PR #77 de medição, sobre 9c7926e): 1258/0/10, clippy 0;
+      ~/lumyx-evidence/2026-11-28-td029/ci-79dd1b2/TABELA.md.
+  - Binário real a armar e tocar: só macOS.
+  - Windows: só o clippy cruzado (lint); os testes, NOT_MEASURED.
+    K8  apply_ipc, pré-voo do load: `stage.as_ref().filter(|_| !<algum alvo loopback>)` — rig misto, nas 2 ordens;
+    K9  run_with_control_com, show inicial: o mesmo filtro no `preflight_e_registar` — `--socket` + show + rig misto;
+    K10 apply_ipc: `filter(|_| !cfg.output[0].starts_with("127."))` — loopback primeiro;
+    K11 apply_ipc: `filter(|_| cfg.integrity == Integrity::AssumedByOperator)` — modo ledctl sem --assume-integrity.
+  São o G1L/G1F/G1I da ronda 8c deslocados do `guarda_para` para o ARGUMENTO do pré-voo. O estrutural da adenda 2
+  (`g1_a_guarda_so_nasce_no_guarda_para_e_os_dois_chamadores_sao_exatos`) fixa quem constrói a guarda, não o que entra
+  no pré-voo. Os testes de guarda injetada (`sonda_de_rede.rs`) usam sempre AssumedByOperator e só alvos de rede.
+  Padrão: DENTRO da classe (a) em 4 rondas seguidas (8, 8b, 8c, 8d), fechados por exemplo e não por classe — mais testes
+  sobre a orquestração deslocam o próximo sobrevivente; por isso a correção é de fronteira, não de teste.
+impact: |
+  Hoje nenhum: o comportamento recusa. Uma regressão futura no run.rs (um filtro, um atalho «loopback não tem fio», uma
+  condição de integridade) reabriria o show sobre WiFi ativo — o que o ADR-0005 proíbe — com a CI verde e o journal a
+  registar um pré-voo vácuo em vez de uma recusa.
+required_fix: |
+  Mudar a fronteira para o PONTO DE EFEITO: abrir uma saída de rede exige uma prova, em forma de tipo, que só a
+  WifiBlockGuard emite depois de um check com sucesso (sem construtor público; o override do operador produz uma prova
+  distinta e registada). Contornar a orquestração — saltar ou esvaziar o pré-voo — deixa de compilar. Toca no ADR-0005
+  e no led-hal (produção): accept próprio, aprovado pelo proprietário, DEPOIS do merge do #47.
+falsification_required: |
+  K8–K11 nas formas exatas da ronda 8d (r8d/runs/K8…K11/mutacao.diff) deixam de compilar (`error[E`) ou ficam vermelhos
+  por `panicked at`; o mesmo para G1L/G1F/G1M/G1A/G1I (ronda 8c) e para um filtro novo sobre qualquer campo da Config.
+  Controlo negativo: uma saída de rede aberta sem a prova não compila.
+review_required: "Mudanças a crates/led-hal/src/network_guard.rs, crates/led-daemon-bin/src/run.rs, crates/led-daemon-bin/src/preflight.rs e ao ADR-0005 exigem revisão do proprietário antes do merge: o required_fix toca o led-hal (produção) e o ADR-0005, e o review_required do TD-029 cai quando o TD-029 fechar. Declarado, não imposto por ferramenta: sem CODEOWNERS (decisão do proprietário, 2026-11-28)."
 review_by: 2026-12-31
 ```

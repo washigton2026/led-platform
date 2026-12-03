@@ -21,6 +21,10 @@ led-hardware-profile = { path = "../led-hardware-profile" }
 # Só nos testes do `loader`, para escrever um .lumyx de fixture.
 led-core = { path = "../led-core" }
 led-show-recorder = { path = "../led-show-recorder" }
+# R8.5c (TD-029, ronda 8c): estrutural por AST sobre o fonte de run.rs — quem constrói a guarda e onde é chamada.
+# Só testes; as mesmas versões e features do led-hal, já no Cargo.lock.
+syn = { version = "2", features = ["full", "visit", "extra-traits"] }
+quote = "1"
 
 [lib]
 name = "led_daemon_bin"

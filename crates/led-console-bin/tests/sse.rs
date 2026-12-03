@@ -361,8 +361,9 @@ fn daemon_ausente_nao_finge_subscricao_nem_inventa_eventos() {
 /// aceitasse um caminho de socket ou tocasse no runtime, é aqui que fica vermelho.
 #[test]
 fn o_sse_nao_expoe_uds_nem_o_runtime() {
-    const FONTE: &str = include_str!("../src/http.rs");
-    let codigo: Vec<&str> = FONTE
+    // Normalizado: no checkout Windows o `include_str!` traz `\r\n`.
+    let fonte = include_str!("../src/http.rs").replace("\r\n", "\n");
+    let codigo: Vec<&str> = fonte
         .lines()
         .map(|l| l.trim())
         .filter(|t| !t.starts_with("//") && !t.starts_with('*'))

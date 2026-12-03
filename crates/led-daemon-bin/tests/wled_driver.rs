@@ -393,17 +393,19 @@ fn cada_ordem_de_canais_produz_bytes_proprios() {
 /// protocolo (IANA), não propriedade do nó, e o protocolo já vem do profile.
 #[test]
 fn nenhum_valor_fisico_esta_escrito_a_mao_no_caminho_da_saida() {
-    const FONTES: &[(&str, &str)] = &[
+    // Normalizados: no checkout Windows o `include_str!` traz `\r\n`.
+    let fontes = [
         ("output.rs", include_str!("../src/output.rs")),
         ("stage.rs", include_str!("../src/stage.rs")),
         ("run.rs", include_str!("../src/run.rs")),
-    ];
+    ]
+    .map(|(n, f)| (n, f.replace("\r\n", "\n")));
     // Literais que só podem vir do profile. `170`/`487`/`1462`/`1500` são os que a fatia
     // anterior deixou soltos; `RgbOrder::` construído é o defeito de cor original.
     const PROIBIDOS: &[&str] =
         &["RgbOrder::Rgb)", "RgbOrder::Grb)", "RgbOrder::Bgr)", "170", "487", "1462", "1500"];
 
-    for (nome, fonte) in FONTES {
+    for (nome, fonte) in &fontes {
         // **Só produção.** O `mod tests` e tudo o que vem depois ficam de fora, pela mesma
         // razão que o TD-015 fixou no `surface_gate` do `led-console-bin`: um gate não pode
         // reprovar por causa de um teste que usa o número **para provar a regra**. O
