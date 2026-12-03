@@ -251,8 +251,9 @@ mod tests {
     /// tinha apanhado — um gate não pode ser o sítio onde o proibido é escrito.
     #[test]
     fn o_codigo_de_producao_nao_contem_nenhuma_porta_por_omissao() {
-        const FONTE: &str = include_str!("main.rs");
-        let producao = FONTE.split("mod tests").next().expect("ha codigo antes dos testes");
+        // Normalizado: no checkout Windows o `include_str!` traz `\r\n`.
+        let fonte = include_str!("main.rs").replace("\r\n", "\n");
+        let producao = fonte.split("mod tests").next().expect("ha codigo antes dos testes");
         assert!(producao.contains("fn parse_args"), "sanidade: varri a parte errada");
 
         for linha in producao.lines().map(str::trim) {

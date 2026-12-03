@@ -18,13 +18,16 @@
 //! verificar" — a forma mais barata do KB-012, e a que já mordeu este repo (Miri N=0).
 
 use led_console_bin::contract::gerar_typescript;
+use std::sync::LazyLock;
 
-const TRUTH_RS: &str = include_str!("../src/truth.rs");
-const SURFACE_RS: &str = include_str!("../src/surface.rs");
-const DAEMON_RS: &str = include_str!("../../led-daemon/src/lib.rs");
-const PROTO_RS: &str = include_str!("../../led-daemon-bin/src/proto.rs");
+/// No checkout Windows (autocrlf) o fonte chega com `\r\n` e o `include_str!` não normaliza: as âncoras de texto
+/// destes gates têm de ver `\n`.
+static TRUTH_RS: LazyLock<String> = LazyLock::new(|| include_str!("../src/truth.rs").replace("\r\n", "\n"));
+static SURFACE_RS: LazyLock<String> = LazyLock::new(|| include_str!("../src/surface.rs").replace("\r\n", "\n"));
+static DAEMON_RS: LazyLock<String> = LazyLock::new(|| include_str!("../../led-daemon/src/lib.rs").replace("\r\n", "\n"));
+static PROTO_RS: LazyLock<String> = LazyLock::new(|| include_str!("../../led-daemon-bin/src/proto.rs").replace("\r\n", "\n"));
 /// O **produtor** do corpo de `/api/state`: o arm `Cmd::Status` escreve os campos aqui.
-const SERVER_RS: &str = include_str!("../../led-daemon-bin/src/server.rs");
+static SERVER_RS: LazyLock<String> = LazyLock::new(|| include_str!("../../led-daemon-bin/src/server.rs").replace("\r\n", "\n"));
 /// O artefacto versionado que o frontend importa.
 const TS_VERSIONADO: &str = include_str!("../contract/lumyx-contract.generated.ts");
 
@@ -137,7 +140,7 @@ fn o_typescript_versionado_e_exatamente_o_gerado() {
 /// `EstadoUi::ALL`, que é uma lista à mão e pode ficar para trás.
 #[test]
 fn nenhum_estado_do_rust_falta_no_typescript() {
-    let do_rust = nao_vazio(valores_do_match(TRUTH_RS, "EstadoUi"), "EstadoUi::as_str");
+    let do_rust = nao_vazio(valores_do_match(&TRUTH_RS, "EstadoUi"), "EstadoUi::as_str");
     for v in &do_rust {
         assert!(
             contem(TS_VERSIONADO, v),
@@ -152,7 +155,7 @@ fn nenhum_estado_do_rust_falta_no_typescript() {
 /// **Todo elo da cadeia de evidência existe no contrato.**
 #[test]
 fn nenhum_elo_do_rust_falta_no_typescript() {
-    let do_rust = nao_vazio(valores_do_match(TRUTH_RS, "Elo"), "Elo::as_str");
+    let do_rust = nao_vazio(valores_do_match(&TRUTH_RS, "Elo"), "Elo::as_str");
     for v in &do_rust {
         assert!(contem(TS_VERSIONADO, v), "o elo `{v}` existe no Rust e falta no contrato");
     }
@@ -163,7 +166,7 @@ fn nenhum_elo_do_rust_falta_no_typescript() {
 /// leitura é do texto, e não de uma anotação que teria de lá ser posta.)
 #[test]
 fn nenhum_estado_do_daemon_falta_no_typescript() {
-    let do_rust = nao_vazio(valores_do_match(DAEMON_RS, "State"), "State::as_str");
+    let do_rust = nao_vazio(valores_do_match(&DAEMON_RS, "State"), "State::as_str");
     for v in &do_rust {
         assert!(contem(TS_VERSIONADO, v), "o estado do daemon `{v}` falta no contrato");
     }
@@ -177,7 +180,7 @@ fn nenhum_estado_do_daemon_falta_no_typescript() {
 /// conhece torna-se, no frontend, um erro sem nome.
 #[test]
 fn nenhum_codigo_de_erro_do_rust_falta_no_typescript() {
-    let protocolo = nao_vazio(valores_das_consts(PROTO_RS), "proto::code");
+    let protocolo = nao_vazio(valores_das_consts(&PROTO_RS), "proto::code");
     for v in &protocolo {
         assert!(
             contem(TS_VERSIONADO, v),
@@ -185,7 +188,7 @@ fn nenhum_codigo_de_erro_do_rust_falta_no_typescript() {
         );
     }
 
-    let runtime = nao_vazio(valores_do_match(DAEMON_RS, "Rejected"), "Rejected::code");
+    let runtime = nao_vazio(valores_do_match(&DAEMON_RS, "Rejected"), "Rejected::code");
     for v in &runtime {
         assert!(
             contem(TS_VERSIONADO, v),
@@ -202,7 +205,7 @@ fn nenhum_codigo_de_erro_do_rust_falta_no_typescript() {
 /// inexistente** — um 404 em produção, escrito com confiança.
 #[test]
 fn as_rotas_do_contrato_sao_exatamente_as_do_console() {
-    let do_rust = nao_vazio(caminhos_das_rotas(SURFACE_RS), "ROTAS");
+    let do_rust = nao_vazio(caminhos_das_rotas(&SURFACE_RS), "ROTAS");
     for c in &do_rust {
         assert!(contem(TS_VERSIONADO, c), "a rota `{c}` existe no console e falta no contrato");
     }
@@ -289,9 +292,10 @@ fn nenhum_campo_do_status_falta_no_contrato() {
 /// ignorado**. É pior que um erro, porque não aparece em lado nenhum.
 #[test]
 fn nenhuma_forma_de_evento_falta_no_contrato() {
-    const JOURNAL_RS: &str = include_str!("../../led-daemon-bin/src/journal.rs");
+    // Normalizado como os `static` do topo.
+    let journal_rs = include_str!("../../led-daemon-bin/src/journal.rs").replace("\r\n", "\n");
 
-    let corpo = JOURNAL_RS
+    let corpo = journal_rs
         .split("pub fn event_to_json")
         .nth(1)
         .expect("`event_to_json` tem de existir")
@@ -334,10 +338,10 @@ fn nenhuma_forma_de_evento_falta_no_contrato() {
 /// **As causas e os códigos de falha também não podem divergir.**
 #[test]
 fn causas_e_codigos_de_falha_batem_com_o_runtime() {
-    for c in nao_vazio(valores_do_match(DAEMON_RS, "PositionCause"), "PositionCause::as_str") {
+    for c in nao_vazio(valores_do_match(&DAEMON_RS, "PositionCause"), "PositionCause::as_str") {
         assert!(contem(TS_VERSIONADO, &c), "a causa `{c}` existe no Rust e falta no contrato");
     }
-    for c in nao_vazio(valores_do_match(DAEMON_RS, "FaultCode"), "FaultCode::as_str") {
+    for c in nao_vazio(valores_do_match(&DAEMON_RS, "FaultCode"), "FaultCode::as_str") {
         assert!(
             contem(TS_VERSIONADO, &c),
             "o codigo de falha `{c}` existe no Rust e falta no contrato"

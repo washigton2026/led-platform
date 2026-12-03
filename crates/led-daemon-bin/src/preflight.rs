@@ -1299,14 +1299,14 @@ mod tests {
         assert!(ficheiros >= 5, "premissa: leu o src ({ficheiros})");
         assert_eq!(sondas, 1, "a guarda só é consultada em medicao::medir");
         assert_eq!(decisor, 2, "decidir_rede: 1 definição + 1 chamada (o preflight)");
-        let pre = sem_comentarios(include_str!("preflight.rs"));
+        let pre = sem_comentarios(&include_str!("preflight.rs").replace("\r\n", "\n"));
         let pre_prod: String = pre.split("mod tests {").next().unwrap().chars().filter(|c| !c.is_whitespace()).collect();
         assert_eq!(pre_prod.matches("fio_de(").count(), 2, "fio_de: 1 definição + 1 chamada (X1/X10)");
         assert_eq!(pre_prod.matches("todos_loopback").count(), 0, "o Fio vem só de fio_de (X1/X10)");
         assert_eq!((literais, all_clear, escritas), (1, 0, 0), "o PreflightReport só nasce em Preflight::novo (NV8)");
         assert_eq!((token_prod, token_main), (2, 1), "o token: 1 definição + 1 criação, no parser da CLI (NV10)");
 
-        let fonte = sem_comentarios(include_str!("preflight.rs"));
+        let fonte = sem_comentarios(&include_str!("preflight.rs").replace("\r\n", "\n"));
         let politica = &fonte[fonte.find("pub mod politica_rede {").unwrap()..fonte.find("pub mod medicao {").unwrap()];
         for proibido in ["String", "&str", "format!", "interfaces", "reason", "error", "name(", "NetworkPolicyError"] {
             assert!(!politica.contains(proibido), "a política não pode ver texto nem o erro: `{proibido}`");
@@ -1557,7 +1557,7 @@ mod tests {
     /// (a ligação é por valor, não por tipo — limite declarado no accept).
     #[test]
     fn r85c_valores_do_journal_existem_no_led_hal() {
-        let hal = include_str!("../../led-hal/src/network_guard.rs");
+        let hal = include_str!("../../led-hal/src/network_guard.rs").replace("\r\n", "\n");
         assert!(hal.contains("fn r85c_"), "os testes r85c_ do led-hal existem");
         for (id, erro, _) in sobreviventes() {
             match erro {

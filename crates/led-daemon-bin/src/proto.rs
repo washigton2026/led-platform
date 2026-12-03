@@ -364,8 +364,9 @@ mod tests {
     /// ficheiro escreve `[{PROTOCOL_V}]` no doc-comment do teste anterior.
     #[test]
     fn a_lista_de_versoes_nao_e_construida_a_mao_em_producao() {
-        const FONTE: &str = include_str!("proto.rs");
-        let producao = FONTE.split("mod tests").next().expect("há código antes dos testes");
+        // Normalizado: no checkout Windows o `include_str!` traz `\r\n`.
+        let fonte = include_str!("proto.rs").replace("\r\n", "\n");
+        let producao = fonte.split("mod tests").next().expect("há código antes dos testes");
 
         assert!(
             producao.contains("accepts_json()"),

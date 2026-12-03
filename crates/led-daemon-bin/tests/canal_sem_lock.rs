@@ -28,8 +28,13 @@
 //! `ArcSwap` (*«grep `read()`/`write()`/`lock()` em `reactive.rs` → ZERO em `scalars()`»*).
 //! Reusar em vez de inventar um segundo mecanismo para o mesmo fim.
 
+use std::sync::LazyLock;
+
 /// O texto-fonte do módulo que este ficheiro vigia.
-const FONTE: &str = include_str!("../src/output.rs");
+///
+/// No checkout Windows (autocrlf) o fonte chega com `\r\n` e o `include_str!` não normaliza: as âncoras de texto
+/// deste gate têm de ver `\n`.
+static FONTE: LazyLock<String> = LazyLock::new(|| include_str!("../src/output.rs").replace("\r\n", "\n"));
 
 /// Extrai o corpo de `pub fn <nome>` por emparelhamento de chavetas.
 ///

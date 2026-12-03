@@ -28,10 +28,13 @@
 #![cfg(unix)]
 
 use led_console_bin::surface::{Verbo, ROTAS};
+use std::sync::LazyLock;
 
-const HTTP_RS: &str = include_str!("../src/http.rs");
-const SURFACE_RS: &str = include_str!("../src/surface.rs");
-const CARGO_TOML: &str = include_str!("../Cargo.toml");
+/// No checkout Windows (autocrlf) o fonte chega com `\r\n` e o `include_str!` não normaliza: as âncoras de texto
+/// deste gate têm de ver `\n`.
+static HTTP_RS: LazyLock<String> = LazyLock::new(|| include_str!("../src/http.rs").replace("\r\n", "\n"));
+static SURFACE_RS: LazyLock<String> = LazyLock::new(|| include_str!("../src/surface.rs").replace("\r\n", "\n"));
+static CARGO_TOML: LazyLock<String> = LazyLock::new(|| include_str!("../Cargo.toml").replace("\r\n", "\n"));
 
 /// Linhas de código — comentários podem discutir o que o código não pode fazer.
 fn codigo(fonte: &str) -> impl Iterator<Item = &str> {
@@ -100,7 +103,7 @@ fn o_catalogo_nao_entra_no_tradutor() {
     // No código: nem o crate, nem os tipos do catálogo.
     for proibido in ["led_hardware_profile", "HardwareProfile", "PresetRow", "PRESETS"] {
         assert!(
-            !codigo(HTTP_RS).any(|l| l.contains(proibido)),
+            !codigo(&HTTP_RS).any(|l| l.contains(proibido)),
             "`{proibido}` aparece no servidor HTTP — o catalogo nao pode ser lido daqui"
         );
     }
@@ -120,7 +123,7 @@ fn nenhum_perfil_esta_escrito_a_mao() {
         "falcon",
         "advatek",
     ] {
-        for (nome, fonte) in [("http.rs", HTTP_RS), ("surface.rs", SURFACE_RS)] {
+        for (nome, fonte) in [("http.rs", HTTP_RS.as_str()), ("surface.rs", SURFACE_RS.as_str())] {
             assert!(
                 !codigo(fonte).any(|l| l.contains(preset)),
                 "o preset `{preset}` esta escrito a mao em {nome} — catalogo duplicado"

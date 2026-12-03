@@ -5,6 +5,7 @@
 //! `nenhum_valor_fisico_esta_escrito_a_mao_no_caminho_da_saida` (GS4.4).
 
 use led_console_bin::surface::{Verbo, NUNCA_EXPOSTOS, ROTAS};
+use std::sync::LazyLock;
 
 /// Palavras que **não podem** aparecer enquanto o ADR-0017 estiver adiado.
 ///
@@ -13,7 +14,10 @@ use led_console_bin::surface::{Verbo, NUNCA_EXPOSTOS, ROTAS};
 const PROIBIDOS_ADR_0017: &[&str] =
     &["blackout", "dbo", "grand_master", "grandmaster", "intensity"];
 
-const FONTES: &[(&str, &str)] = &[
+/// No checkout Windows (autocrlf) o fonte chega com `\r\n` e o `include_str!` não normaliza: as âncoras de texto
+/// deste gate têm de ver `\n`.
+static FONTES: LazyLock<Vec<(&str, String)>> = LazyLock::new(|| {
+    [
     ("lib.rs", include_str!("../src/lib.rs")),
     ("limits.rs", include_str!("../src/limits.rs")),
     ("surface.rs", include_str!("../src/surface.rs")),
@@ -28,7 +32,11 @@ const FONTES: &[(&str, &str)] = &[
     // entrar depois de `linhas_de_codigo` aprender a parar nos testes: o `mod tests` do
     // `main.rs` nomeia `blackout` de propósito, para o proibir no `--help`.
     ("main.rs", include_str!("../src/main.rs")),
-];
+    ]
+    .into_iter()
+    .map(|(n, f)| (n, f.replace("\r\n", "\n")))
+    .collect()
+});
 
 /// Linhas de **produção**. Duas exclusões, por razões diferentes.
 ///
@@ -90,7 +98,7 @@ fn nenhum_blackout_na_superficie_nem_no_codigo() {
             );
         }
     }
-    for (nome, fonte) in FONTES {
+    for (nome, fonte) in FONTES.iter() {
         for linha in linhas_de_codigo(fonte) {
             for p in PROIBIDOS_ADR_0017 {
                 assert!(
@@ -124,7 +132,7 @@ fn nenhuma_segunda_fonte_de_verdade_no_console() {
     // Valores físicos que já têm dono (GS4.3/GS4.4).
     const NUMEROS: &[&str] = &["487", "1462", "170", "2400", "800"];
 
-    for (nome, fonte) in FONTES {
+    for (nome, fonte) in FONTES.iter() {
         for linha in linhas_de_codigo(fonte) {
             for p in PROIBIDOS {
                 assert!(
@@ -147,7 +155,7 @@ fn nenhuma_segunda_fonte_de_verdade_no_console() {
 /// nomeada; o timeout HTTP é derivado do `REPLY_TIMEOUT`.
 #[test]
 fn nenhum_timeout_duplicado_a_mao() {
-    for (nome, fonte) in FONTES {
+    for (nome, fonte) in FONTES.iter() {
         for linha in linhas_de_codigo(fonte) {
             if linha.contains("Duration::from_secs") {
                 assert!(
@@ -224,7 +232,7 @@ fn o_proxy_de_metricas_nao_calcula_nada() {
         ".sum()",
         "fold(",
     ];
-    let fonte = FONTES
+    let fonte = &FONTES
         .iter()
         .find(|(n, _)| *n == "metrics.rs")
         .expect("metrics.rs tem de estar nas FONTES, senao escapa a todos os gates")

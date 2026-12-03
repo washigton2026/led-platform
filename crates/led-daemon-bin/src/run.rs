@@ -784,7 +784,8 @@ mod tests {
     /// sobreviveram (`r8c-rep/runs/*/mutacao.diff`), aplicados a este fonte, TÊM de reprovar.
     #[test]
     fn g1_o_estrutural_ve_as_formas_da_ronda_8c() {
-        let base = include_str!("run.rs");
+        // Normalizado: no checkout Windows o `include_str!` traz `\r\n` e as âncoras abaixo levam `\n`.
+        let base = include_str!("run.rs").replace("\r\n", "\n");
         let gp = "    if !cfg.output.is_empty() {\n        Box::new(WifiBlockGuard)";
         let rwc = "    let guard = guarda_para(cfg);\n    run_with_control_com(";
         let iscas: [(&str, &str, &str); 6] = [
@@ -801,6 +802,16 @@ mod tests {
             let reprovou = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| verificar_guarda(&f))).is_err();
             assert!(reprovou, "{id}: o estrutural não viu a isca");
         }
+    }
+
+    /// Controlo negativo da normalização acima (CI windows-2025 do 9c7926e, «G1L: âncora não única», 0≠1): o fonte em
+    /// CRLF esconde a âncora de texto, e o `replace("\r\n", "\n")` devolve-a.
+    #[test]
+    fn as_ancoras_de_texto_sobrevivem_ao_crlf() {
+        let gp = "    if !cfg.output.is_empty() {\n        Box::new(WifiBlockGuard)";
+        let crlf = include_str!("run.rs").replace("\r\n", "\n").replace('\n', "\r\n");
+        assert_eq!(crlf.matches(gp).count(), 0, "sem normalizar, o CRLF esconde a âncora");
+        assert_eq!(crlf.replace("\r\n", "\n").matches(gp).count(), 1, "normalizado, a âncora volta");
     }
 
     fn tokens(t: &impl quote::ToTokens) -> String { t.to_token_stream().to_string() }

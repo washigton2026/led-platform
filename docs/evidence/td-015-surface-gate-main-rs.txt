@@ -1,22 +1,20 @@
 # TD-015 — surface_gate: main.rs nas FONTES + corte no mod tests
-git-hash: 05a76c1
-watched: crates/led-console-bin/tests/surface_gate.rs sha256:83b73cdfdc2b3c61b8245cc5b773d38ef2ab9f9a0de81f613bdadc5007809a57
+git-hash: 9c7926e
+watched: crates/led-console-bin/tests/surface_gate.rs sha256:f2af6683752d660f1a86afbc3bdde66df5ec1d2ef9dfb01fe6eaa60a8c5f73b1
 source_files: crates/led-console-bin/tests/surface_gate.rs
 required_test: nenhum_blackout_na_superficie_nem_no_codigo
-data: 2026-08-14T12:00:00Z
+data: 2026-12-03T00:00:00Z
 
-# NOTA — porque este artefacto foi REGENERADO.
+# NOTA — porque este artefacto foi REGENERADO (2.ª vez; a 1.ª está no 255a74f).
 #
-# A primeira versao registou `git-hash: 19e37d3` — o commit de DOCUMENTACAO. Mas o
-# `surface_gate.rs` so mudou no commit seguinte, `05a76c1`, portanto a evidencia apontava
-# para um estado ANTERIOR aquele que dizia documentar. O `audit_gate.py` detectou-o e
-# BLOQUEOU o commit seguinte:
-#
-#     TD-015: evidence is stale — source files changed after evidence was generated
-#             (hash 19e37d3): ['crates/led-console-bin/tests/surface_gate.rs']
-#
-# Foi o gate a funcionar contra um descuido meu. Corrigir so o numero seria fabricar
-# evidencia: tudo abaixo foi RE-EXECUTADO, incluindo os tres controlos.
+# O `surface_gate.rs` mudou no commit que corrige o falso vermelho Windows do #47: as FONTES
+# passaram de `const &[(&str, &str)]` a `static LazyLock<Vec<(&str, String)>>` com
+# `.replace("\r\n", "\n")`, porque no checkout Windows (autocrlf) o `include_str!` traz CRLF.
+# O gate (o que procura, onde corta, as listas) não mudou. O `audit_gate.py` marcou o TD-015
+# como stale (regra 3), e por isso tudo abaixo foi RE-EXECUTADO, incluindo os três controlos.
+# Foi corrido numa cópia `git archive 9c7926e` + o diff desse commit (o `surface_gate.rs` da cópia
+# é igual, byte a byte, ao do commit). O `git-hash` acima é a BASE; o conteúdo fica fixado pelo `watched:`.
+# Evidência bruta: ~/lumyx-evidence/2026-12-03-td029-crlf/td015-regen/.
 
 ## Verde (main.rs JA nas FONTES)
 --- prova ---
@@ -27,25 +25,18 @@ test toda_rota_declara_a_sua_razao ... ok
 test nenhum_timeout_duplicado_a_mao ... ok
 test nenhum_blackout_na_superficie_nem_no_codigo ... ok
 test nenhuma_segunda_fonte_de_verdade_no_console ... ok
-test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
 --- fim da prova ---
 
 ## Controlo A — `blackout` em PRODUCAO do main.rs -> REPROVA
-  plantado: `let _blackout = false;` em fn main() (linha 145, ANTES do `mod tests` da 210)
-  main.rs:      let _blackout = false;
-  nenhum_blackout_na_superficie_nem_no_codigo
+  plantado: `let _blackout = false;` em fn main() (linha 146, ANTES do `mod tests` da 211)
+  main.rs: `blackout` em codigo — o ADR-0017 esta ADIADO
+  nenhum_blackout_na_superficie_nem_no_codigo ... FAILED
   test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
 
-  # A PRIMEIRA tentativa deste controlo NAO reprovou, e a razao vale registar: plantei
-  # `/// blackout` como comentario de doc, e o `linhas_de_codigo` descarta comentarios —
-  # por desenho. O gate estava certo; a plantacao e que estava errada. So um `blackout`
-  # em CODIGO e um `blackout` de verdade.
-
 ## Controlo B (NEGATIVO) — a lista dentro do mod tests NAO reprova
-  main.rs:319  for proibido in ["blackout", "--auth", "--cors", "0.0.0.0"] {
+  main.rs:321  for proibido in ["blackout", "--auth", "--cors", "0.0.0.0"] {
   test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
-  Sem este controlo, a correccao poderia ter desligado o gate em vez de o corrigir: um
-  gate que se apanha a si proprio e "corrigido" apagando a verificacao fica verde e cego.
 
 ## Controlo C — o corte no `mod tests` nao apagou o gate nos OUTROS ficheiros
   plantado: `pub const GRAND_MASTER_X: u8 = 0;` em producao de surface.rs (linha 35)
