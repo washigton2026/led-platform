@@ -1,0 +1,52 @@
+# [MEDIÇÃO] TD-029 sobre 9c7926e (Linux) — NÃO MERGEAR. Ramo descartável measure/td029-9c7926e-linux sobre 9c7926e
+# (fix/td-029-r85b, #47). Fecha sem merge depois de lido job a job (padrão #22/#48).
+#
+# Por job: aplica o mutante e corre o GATE real (workspace + clippy).
+# - C0 (sem mutante): gate e clippy verdes; `-- --list` dá o N do Linux (macOS em abe35b8: 1262/0/10, N 1272).
+# - K8–K11 (ronda 8d, DENTRO da classe (a) em macOS): Linux NOT_MEASURED; previsão do r8d §4.7: gate VERDE.
+# - L1–L6 (ronda 14, código cfg(target_os = "linux")): esperado gate VERMELHO com o teste r85c_* em `panicked at`.
+name: measure-td029-9c7926e
+
+on:
+  pull_request:
+
+jobs:
+  mutante:
+    name: td029 9c7926e linux (${{ matrix.m }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        m: [C0, K8, K9, K10, K11, L1, L2, L3, L4, L5, L6]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Deps de áudio
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - name: Mutante e gate
+        shell: bash {0}
+        run: |
+          M=${{ matrix.m }}
+          if [ "$M" != C0 ]; then
+            python3 -I .github/measure-9c7926e/mutantes.py aplica "$M" . || exit 1
+            echo "ESPERADO: $(python3 -I .github/measure-9c7926e/mutantes.py esperado "$M")"
+          fi
+          git diff --stat
+          git diff -- crates
+          cargo test --workspace --locked --no-fail-fast > gate.txt 2>&1; gate=$?
+          tr=$(grep -aE '^test result:' gate.txt | awk '{c++; p+=$4; f+=$6; ig+=$8} END{print "bins="c" "p"/"f"/"ig}')
+          falhados=$(grep -aE '^test .* FAILED$' gate.txt | awk '{print $2}' | sort -u | tr '\n' ' ')
+          panicos=$(grep -acE 'panicked at' gate.txt)
+          erros_compilacao=$(grep -acE '^error\[E' gate.txt)
+          cargo clippy --workspace --all-targets --locked -- -D warnings > clippy.txt 2>&1; clippy=$?
+          grep -aE '^(error|warning)' clippy.txt | head -5
+          if [ "$M" = C0 ]; then
+            cargo test --workspace --locked -- --list > list.txt 2>&1; list=$?
+            n=$(grep -acE ': test$' list.txt)
+          else
+            list=NA; n=NA
+          fi
+          echo "RESULTADO td029-9c7926e-linux m=$M gate_exit=$gate gate=[$tr] falhados=[$falhados] panicked=$panicos error_E=$erros_compilacao clippy_exit=$clippy list_exit=$list N=$n"
