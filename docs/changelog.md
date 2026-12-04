@@ -66,6 +66,61 @@ entrada, não estrutural; fica aqui. «estrutural, sem ADR» = não promovida no
 
 ---
 
+### 2026-12-04c — TD-040: a saída só abre com uma SaidaAutorizada (F0–F4; pending-verification)
+
+**Done.**
+- Ramo `fix/td-040-saida-autorizada` a partir da main 8016111. O accept v2 (sha 3667955a…e76c) e o plano
+  (sha 96e3d09d…c1ce) foram aprovados pelo proprietário, com as respostas P1–P6.
+- **F1 fd700da (led-hal):**
+  - `SaidaAutorizada` com campos privados, emitida só por:
+    - `WifiBlockGuard::autorizar`, com um só check;
+    - `autorizar_com_override`;
+    - `so_loopback`, função pura.
+  - WiFi ativo nunca emite; uma sonda inexistente só emite com o override.
+  - Sonda injetável: `com_sysfs`, `com_comandos` e `nao_suportada`. Um estrutural proíbe-as em produção em todo o
+    workspace.
+  - O `AssumeNoWifi` passa para o led-hal.
+- **F2 f32f032:**
+  - O pré-voo e o run.rs recebem `&WifiBlockGuard` concreto, por isso o FM1 e os G1* passam a dar E0308.
+  - Os estruturais G1 da adenda 2 são substituídos por «zero `PermissiveGuard` / `dyn NetworkGuard` na produção»
+    (P2).
+- **F3 504d1db:**
+  - `OutputManager::open(cfg, &prova)` recusa um alvo não coberto antes de qualquer socket.
+  - A ordem passa a ser preparar → pré-voo → abrir com a prova, nos 3 caminhos.
+  - `network_ok` = «há prova», coerente com o `decidir_rede` por tabela (P5).
+  - A D1 foi alterada (Q4).
+  - O hwcheck usa a opção (a) (P3).
+- **F4:** ADR-0005 Emenda 1 (proposta, para revisão); TD-040 passa a `pending-verification`; nota no TD-041;
+  evidência `docs/evidence/td-040-saida-autorizada-2026-12-04.md`.
+
+**Invariants verified (local, macOS x86_64; P6).**
+- Gates por fatia:
+
+  | fatia | testes | N | clippy host+win | audit | suite |
+  |---|---|---|---|---|---|
+  | F0 | 1263/0/10 | 1273 | 0 / 0 | 0 Critical | 36/36 |
+  | F1 | 1271/0/10 | 1281 | 0 / 0 | 0 Critical | 36/36 |
+  | F2 | 1270/0/10 | 1280 | 0 / 0 | 0 Critical | 36/36 |
+  | F3 | 1273/0/10 | 1283 | 0 / 0 | 0 Critical | 36/36 |
+
+- Controlo negativo: F1 9/9, F2 6/6, F3 8/8. Na F3, a 1.ª tentativa da variante «palco sem prova» foi inválida
+  (âncora não única); está registada e foi repetida.
+- Evidências regeneradas pela regra 3:
+  - TD-029, na F1, na F2 e na F3;
+  - TD-036, na F3: o `custo_do_fanout.rs` abre a saída com a prova.
+
+**Pending.**
+- F5: verifier, depois o falsificador (no máximo 1 ronda), depois o ledger-keeper.
+- CI do PR e da main, lidas job a job. Só depois disso o TD-040 fecha.
+- TD-DRAFT para o operador: `custo_do_fanout` contou 0.01 alocações/frame numa corrida local sob carga. Foi verde
+  20/20 sem carga. A causa provável é a classe do TD-023 (o contador vê todas as threads).
+
+**Decisions.**
+- Decisões do proprietário de 2026-12-04: Q1–Q10 (accept v2) e P1–P6 (plano).
+- A D1 de 2026-10-07 foi alterada: uma plataforma sem sonda com alvos de rede passa a bloquear.
+
+---
+
 ### 2026-12-04b — TD-041 aberto: o lumyx-hwcheck e o led-player enviam ao rig sem guarda (ADR-0005)
 
 **Done.**
