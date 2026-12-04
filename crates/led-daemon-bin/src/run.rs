@@ -7,9 +7,9 @@ use crate::journal::{event_to_json, notice_to_json, state_to_json, Journal};
 use crate::loader::Integrity;
 use crate::pacer::Pacer;
 use crate::preflight::{preflight, ArtPollPresence, DevicePresence};
-use crate::stage::{Stage, StageTick};
+use crate::stage::{Preparado, Stage, StageTick};
 use led_daemon::{Command, ShowDescriptor, ShowRuntime, State};
-use led_hal::WifiBlockGuard;
+use led_hal::{SaidaAutorizada, WifiBlockGuard};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -80,18 +80,18 @@ pub struct Outcome {
     pub reason: ExitReason,
 }
 
-/// Corre o pré-voo, escreve as razões no journal e devolve o relatório para a máquina.
+/// Corre o pré-voo, escreve as razões no journal e devolve o relatório para a máquina e a prova de rede (TD-040).
 fn preflight_e_registar<P: Pacer, W: Write>(
     cfg: &Config,
-    stage: Option<&Stage>,
+    preparado: Option<&Preparado>,
     pacer: &P,
     journal: &mut Journal<W>,
     guard: &WifiBlockGuard,
     presence: &dyn DevicePresence,
-) -> led_daemon::PreflightReport {
+) -> (led_daemon::PreflightReport, Option<SaidaAutorizada>) {
     let pf = preflight(
         cfg.integrity,
-        stage.map(|s| s.output().config()),
+        preparado.map(Preparado::config),
         guard,
         presence,
         cfg.assume_no_wifi.as_ref(),
@@ -100,17 +100,47 @@ fn preflight_e_registar<P: Pacer, W: Write>(
     for (chave, detalhe) in pf.notices() {
         journal.line(&notice_to_json(t, chave, detalhe));
     }
-    pf.report()
+    let (report, _, prova) = pf.em_partes();
+    (report, prova)
 }
 
-/// Abre o palco, se houver saída configurada. Falhar aqui é **não arrancar**: um show que não
-/// consegue alcançar o rig não deve fingir que está a tocar.
-fn abrir_palco<P: Pacer, W: Write>(
+/// O detalhe do `output_open`: os alvos, por ordem, e de onde veio a prova (TD-040) — o journal diz se a rede foi
+/// verificada, afirmada pelo operador ou se é só loopback, e que sonda mediu.
+fn detalhe_output_open(cfg: &Config, prova: &SaidaAutorizada) -> String {
+    format!("{} · prova {:?} ({})", cfg.output.join(","), prova.origem(), prova.sonda())
+}
+
+/// **TD-040 — abre o palco com a prova que o pré-voo emitiu.** Sem prova não há palco (o `Arm` que se segue recusa,
+/// porque o `network_ok` é «há prova»). Falhar a abertura é **não arrancar**, como antes do TD-040.
+fn abrir_com_prova<P: Pacer, W: Write>(
+    cfg: &Config,
+    preparado: Option<Preparado>,
+    prova: Option<&SaidaAutorizada>,
+    pacer: &P,
+    journal: &mut Journal<W>,
+) -> Result<Option<Stage>, ()> {
+    let (Some(prep), Some(prova)) = (preparado, prova) else { return Ok(None) };
+    match prep.abrir(prova) {
+        Ok(s) => {
+            journal.line(&notice_to_json(pacer.now_ms(), "output_open", &detalhe_output_open(cfg, prova)));
+            Ok(Some(s))
+        }
+        Err(e) => {
+            journal.line(&notice_to_json(pacer.now_ms(), "output_failed", &e));
+            Err(())
+        }
+    }
+}
+
+/// Prepara o palco, se houver saída configurada — **sem abrir nenhum socket** (TD-040: a saída só abre com a prova
+/// do pré-voo, em [`abrir_com_prova`]). Falhar aqui é **não arrancar**: um show que não consegue alcançar o rig não
+/// deve fingir que está a tocar.
+fn preparar_palco<P: Pacer, W: Write>(
     cfg: &Config,
     path: &str,
     pacer: &P,
     journal: &mut Journal<W>,
-) -> Result<Option<Stage>, ()> {
+) -> Result<Option<Preparado>, ()> {
     if cfg.output.is_empty() {
         return Ok(None);
     }
@@ -147,11 +177,8 @@ fn abrir_palco<P: Pacer, W: Write>(
             perfil.transport.heartbeat_ms
         ),
     ));
-    match Stage::open(path, &cfg.output, &perfil) {
-        Ok(s) => {
-            journal.line(&notice_to_json(pacer.now_ms(), "output_open", &cfg.output.join(",")));
-            Ok(Some(s))
-        }
+    match Stage::preparar(path, &cfg.output, &perfil) {
+        Ok(p) => Ok(Some(p)),
         Err(e) => {
             journal.line(&notice_to_json(pacer.now_ms(), "output_failed", &e));
             Err(())
@@ -159,17 +186,17 @@ fn abrir_palco<P: Pacer, W: Write>(
     }
 }
 
-/// Abre o palco no caminho do IPC. **Mesma resolução, sem journal** — o cliente recebe o erro
-/// na resposta, que é o canal certo quando quem pediu foi ele.
+/// Prepara o palco no caminho do IPC (sem sockets, TD-040). **Mesma resolução, sem journal** — o cliente recebe o
+/// erro na resposta, que é o canal certo quando quem pediu foi ele.
 #[cfg(unix)]
-fn abrir_palco_ipc(cfg: &Config, path: &str) -> Result<Option<Stage>, String> {
+fn preparar_palco_ipc(cfg: &Config, path: &str) -> Result<Option<Preparado>, String> {
     if cfg.output.is_empty() {
         return Ok(None);
     }
     let nome = cfg.profile.as_ref().ok_or("--output exige --profile")?;
     let perfil = crate::output::profile_by_name(nome)?;
     crate::output::cadencia_cabe_no_profile(&perfil, cfg.tick_ms)?;
-    Stage::open(path, &cfg.output, &perfil).map(Some)
+    Stage::preparar(path, &cfg.output, &perfil).map(Some)
 }
 
 /// A frase do modo. **Tem de deixar de mentir** quando a saída existe.
@@ -254,10 +281,11 @@ pub fn run_com<P: Pacer, W: Write>(
         }
     }
 
-    let mut stage = match abrir_palco(cfg, path, pacer, journal) {
-        Ok(s) => s,
+    let preparado = match preparar_palco(cfg, path, pacer, journal) {
+        Ok(p) => p,
         Err(()) => return finish(rt, pacer, journal, 0, 0, ExitReason::NeverStarted),
     };
+    let mut stage: Option<Stage> = None;
 
     // ── Armar e tocar ────────────────────────────────────────────────────────
     if cfg.autoplay {
@@ -268,7 +296,11 @@ pub fn run_com<P: Pacer, W: Write>(
                 "AFIRMADA pelo operador, NAO verificada — nenhum hash foi recomputado",
             ));
         }
-        let report = preflight_e_registar(cfg, stage.as_ref(), pacer, journal, guard, presence);
+        let (report, prova) = preflight_e_registar(cfg, preparado.as_ref(), pacer, journal, guard, presence);
+        stage = match abrir_com_prova(cfg, preparado, prova.as_ref(), pacer, journal) {
+            Ok(s) => s,
+            Err(()) => return finish(rt, pacer, journal, 0, 0, ExitReason::NeverStarted),
+        };
         match rt.apply(Command::Arm(report), pacer.now_ms()) {
             Ok(evs) => emit!(evs),
             Err(e) => {
@@ -402,17 +434,20 @@ fn apply_ipc(
             }
         };
         // O palco é **do show**: um `load` novo dimensiona a saída pelo artefato que chegou.
-        // Reabrir aqui é o que impede um show de 720 px de sair por uma saída de 300.
+        // Repreparar aqui é o que impede um show de 720 px de sair por uma saída de 300. O palco
+        // anterior fecha; o novo só abre com a prova do pré-voo deste `load` (TD-040).
+        let mut preparado = None;
         if !cfg.output.is_empty() {
-            match abrir_palco_ipc(cfg, path) {
-                Ok(s) => *stage = s,
+            *stage = None;
+            match preparar_palco_ipc(cfg, path) {
+                Ok(p) => preparado = p,
                 Err(e) => return (Err(load_error(e)), eventos),
             }
         }
         if *assume_integrity {
             let pf = preflight(
                 Integrity::AssumedByOperator,
-                stage.as_ref().map(|s| s.output().config()),
+                preparado.as_ref().map(Preparado::config),
                 guard,
                 presence,
                 cfg.assume_no_wifi.as_ref(),
@@ -420,8 +455,17 @@ fn apply_ipc(
             // D4 (TD-029): até aqui este caminho deitava fora TODAS as notices do pré-voo —
             // incluindo o `network_unverified`. Passam ao laço, que as escreve no journal com o
             // mesmo `notice_to_json` do arranque: nenhum tipo nem campo novo no JSONL.
-            let (report, das_sondas) = pf.em_partes();
+            let (report, das_sondas, prova) = pf.em_partes();
             notices.extend(das_sondas);
+            if let (Some(prep), Some(prova)) = (preparado, prova.as_ref()) {
+                match prep.abrir(prova) {
+                    Ok(s) => {
+                        notices.push(("output_open", detalhe_output_open(cfg, prova)));
+                        *stage = Some(s);
+                    }
+                    Err(e) => return (Err(load_error(e)), eventos),
+                }
+            }
             match rt.apply(Command::Arm(report), now) {
                 Ok(evs) => eventos.extend(evs),
                 Err(rej) => {
@@ -504,12 +548,16 @@ pub fn run_with_control_com<P: Pacer, W: Write>(
                 journal.line(&event_to_json(pacer.now_ms(), e));
             }
         }
-        stage = match abrir_palco(cfg, &path, pacer, journal) {
-            Ok(s) => s,
+        let preparado = match preparar_palco(cfg, &path, pacer, journal) {
+            Ok(p) => p,
             Err(()) => return finish(rt, pacer, journal, 0, 0, ExitReason::NeverStarted),
         };
         if cfg.autoplay && cfg.integrity == Integrity::AssumedByOperator {
-            let report = preflight_e_registar(cfg, stage.as_ref(), pacer, journal, guard, presence);
+            let (report, prova) = preflight_e_registar(cfg, preparado.as_ref(), pacer, journal, guard, presence);
+            stage = match abrir_com_prova(cfg, preparado, prova.as_ref(), pacer, journal) {
+                Ok(s) => s,
+                Err(()) => return finish(rt, pacer, journal, 0, 0, ExitReason::NeverStarted),
+            };
             let _ = rt.apply(Command::Arm(report), pacer.now_ms());
             let _ = rt.apply(Command::Play, pacer.now_ms());
         }

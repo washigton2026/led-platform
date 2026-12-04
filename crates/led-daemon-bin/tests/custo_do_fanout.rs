@@ -105,7 +105,7 @@ fn abrir(n: usize, gamma: f32) -> (OutputManager, Vec<UdpSocket>, usize) {
          número de alvos: {:?}",
         cfg.alvos.iter().map(|a| a.pixel_count).collect::<Vec<_>>()
     );
-    let mgr = OutputManager::open(cfg).expect("abrir saída");
+    let mgr = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.expect("abrir saída");
     (mgr, socks, px)
 }
 

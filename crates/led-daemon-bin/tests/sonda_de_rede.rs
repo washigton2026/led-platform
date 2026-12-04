@@ -330,12 +330,17 @@ fn esperar_ticks(d: &Daemon, n: u64) {
 
 /// Depois de um `load` recusado: deixa o laço correr 40 ticks e afirma, pelo `status`, que NENHUM
 /// quadro saiu (MIPC5: quadros enviados contornando o runtime) — o fio, não só o estado.
+///
+/// TD-040: uma recusa já NÃO abre o palco (sem prova não há saída) — o `status` mostra `"outputs":[]`, mais forte do
+/// que «aberto com 0 quadros». Se um palco aparecer (uma regressão que o abra sem prova), os contadores continuam a
+/// ter de ser 0.
 fn nada_saiu_pelo_fio(d: &Daemon) {
     esperar_ticks(d, 40);
     let (mut s, mut r) = d.cliente();
     pedir(&mut s, &mut r, r#"{"v":1,"id":1,"cmd":"hello","client":"teste"}"#);
     let st = pedir(&mut s, &mut r, r#"{"v":1,"id":2,"cmd":"status"}"#);
-    assert!(st.contains(r#""frames":"#), "premissa: o palco está aberto e o status conta quadros: {st}");
+    assert!(st.contains(r#""outputs":"#), "premissa: o status traz o campo das saídas: {st}");
+    assert!(st.contains(r#""outputs":[]"#), "TD-040: um load recusado não abre o palco: {st}");
     for chave in [r#""frames":"#, r#""errors":"#] {
         for parte in st.split(chave).skip(1) {
             let n: u64 = parte.split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap();
@@ -767,7 +772,8 @@ fn arma_esperado(r: &Result<(), NetworkPolicyError>, flag: bool) -> bool {
     match r {
         Ok(()) => true,
         Err(NetworkPolicyError::WifiActive { .. }) => false,
-        Err(NetworkPolicyError::ProbeUnavailable { .. }) => true,
+        // TD-040 (Q4): a D1 alterada — sem sonda bloqueia; o override afirma.
+        Err(NetworkPolicyError::ProbeUnavailable { .. }) => flag,
         Err(NetworkPolicyError::ProbeFailed { .. }) => flag,
     }
 }

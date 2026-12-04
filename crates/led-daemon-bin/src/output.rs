@@ -21,7 +21,7 @@
 //! (correto) — [`OutputStats`] existe para que a diferença seja observável.
 
 use led_core::{ColorFormat, CompiledLayout, LogicalFrame, OutputError, ProtocolOutput, RgbOrder};
-use led_hal::{CalibrationLut, Hal};
+use led_hal::{CalibrationLut, Hal, SaidaAutorizada};
 use led_hardware_profile::{
     Calibration as ProfileCalibration, HardwareProfile, Protocol, Transport,
 };
@@ -311,6 +311,11 @@ impl OutputConfig {
         pixel_count: usize,
     ) -> Result<Self, String> {
         Self::resolve_muitos(profile, std::slice::from_ref(&spec.to_string()), pixel_count)
+    }
+
+    /// Os endereços dos alvos, por ordem — o que a prova de rede (TD-040) tem de cobrir.
+    pub fn enderecos(&self) -> Vec<SocketAddr> {
+        self.alvos.iter().map(|a| a.addr).collect()
     }
 
     /// Resolve **N** especificações de endereço. `resolve` delega aqui com uma lista de um.
@@ -763,7 +768,18 @@ pub struct OutputManager {
 impl OutputManager {
     /// Constrói a saída a partir da configuração. **É o único sítio do projeto que sabe qual
     /// protocolo está em uso.**
-    pub fn open(cfg: OutputConfig) -> std::io::Result<Self> {
+    ///
+    /// **TD-040 — o ponto de efeito do ADR-0005.** Abrir exige uma [`SaidaAutorizada`] que cubra CADA alvo (endereço
+    /// e porta). Só o led-hal a emite: a `WifiBlockGuard` depois de um check com sucesso (ou do override afirmado),
+    /// ou a `so_loopback` para alvos todos em loopback. Um alvo não coberto é recusado ANTES de qualquer socket —
+    /// esvaziar ou saltar o pré-voo deixa de abrir a saída (K8–K11 da ronda 8d do TD-029).
+    pub fn open(cfg: OutputConfig, prova: &SaidaAutorizada) -> std::io::Result<Self> {
+        if let Some(alvo) = cfg.alvos.iter().find(|a| !prova.cobre(&a.addr)) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("alvo nao autorizado pela prova de rede (ADR-0005, TD-040): {}", alvo.addr),
+            ));
+        }
         // **Uma saída por alvo, construída pelo MESMO `match`.** Não há um caminho para um nó
         // e outro para N: o que muda é quantas vezes se percorre a lista (ADR-0029 §1). Um
         // segundo construtor seria a assimetria que este ADR existe para impedir.
@@ -1253,7 +1269,7 @@ mod tests {
             .collect();
 
         let cfg_ordem = cfg.rgb_order();
-        let mgr = OutputManager::open(cfg).expect("abrir cinco saidas");
+        let mgr = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.expect("abrir cinco saidas");
 
         // Cada pixel leva o índice do seu NÓ no canal vermelho. Assim o que chega a cada
         // socket identifica de quem era a fatia — e um nó que receba a fatia errada é
@@ -1362,7 +1378,7 @@ mod tests {
         // O `connect` a `127.0.0.1:1` passa nos dois sistemas (medido, C0.3); é o `send`
         // seguinte que falha. Um erro aqui é um cenário diferente do que este teste descreve
         // — nunca um motivo para passar em silêncio.
-        let mgr = OutputManager::open(cfg)
+        let mgr = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }
             .expect("o `connect` a 127.0.0.1:1 passa em Ubuntu e macOS; se a abertura falhou, \
                      este teste deixou de exercitar o que afirma");
 
@@ -1597,7 +1613,7 @@ mod tests {
         for proto in ["ddp", "artnet", "sacn"] {
             let (sock, addr) = recetor();
             let cfg = cfg_de(preset_de(proto), &addr.to_string(), 8);
-            let om = OutputManager::open(cfg).unwrap_or_else(|e| panic!("{proto}: {e}"));
+            let om = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.unwrap_or_else(|e| panic!("{proto}: {e}"));
 
             om.send(&frame(8, 200)).unwrap_or_else(|e| panic!("{proto}: {e:?}"));
 
@@ -1619,7 +1635,7 @@ mod tests {
         for proto in ["ddp", "artnet", "sacn"] {
             let (sock, addr) = recetor();
             let cfg = cfg_de(preset_de(proto), &addr.to_string(), 8);
-            let om = OutputManager::open(cfg).unwrap();
+            let om = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.unwrap();
             om.send(&frame(8, 128)).unwrap();
             let mut buf = [0u8; 2048];
             let n = sock.recv(&mut buf).unwrap();
@@ -1641,7 +1657,7 @@ mod tests {
         // onde não der, o teste continua válido porque afirma a COERÊNCIA dos contadores,
         // não que a falha aconteça.
         let cfg = cfg_de("esp32-poe-wled-ddp", "127.0.0.1:9", 8);
-        let om = OutputManager::open(cfg).unwrap();
+        let om = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.unwrap();
         let r = om.send(&frame(8, 10));
         let (f, e) = (om.stats().frames(), om.stats().errors());
         assert_eq!(f + e, 1, "todo envio conta exatamente uma vez — nunca desaparece");
@@ -1652,7 +1668,7 @@ mod tests {
     fn contadores_acumulam_por_frame() {
         let (sock, addr) = recetor();
         let cfg = cfg_de("esp32-poe-wled-ddp", &addr.to_string(), 4);
-        let om = OutputManager::open(cfg).unwrap();
+        let om = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.unwrap();
         for i in 0..5u8 {
             om.send(&frame(4, i)).unwrap();
         }
@@ -1661,5 +1677,223 @@ mod tests {
         for _ in 0..5 {
             assert!(sock.recv(&mut buf).is_ok(), "os 5 datagramas têm de chegar");
         }
+    }
+
+    // ── TD-040: o ponto de efeito do ADR-0005 ──────────────────────────────────────────────────────────
+
+    /// Uma saída com estes alvos, pelo preset do protocolo (a fatia repartida em partes iguais).
+    fn saida_com(proto: &str, alvos: &[SocketAddr]) -> OutputConfig {
+        let mut cfg = cfg_de(preset_de(proto), &alvos[0].to_string(), 8);
+        let base = cfg.alvos[0];
+        let por = 8 / alvos.len();
+        cfg.alvos = alvos
+            .iter()
+            .enumerate()
+            .map(|(i, a)| Alvo { addr: *a, pixel_offset: (i * por) as u32, pixel_count: por, ..base })
+            .collect();
+        cfg
+    }
+
+    /// **TD-040 — o required_test do fecho (Q9): a saída só abre os alvos que a prova cobre.**
+    /// Prova {vazia, subconjunto, igual, superconjunto, disjunta} × saída {1 alvo, 2 alvos, mista loopback+rede} ×
+    /// protocolo {ddp, artnet, sacn}. O esperado está escrito à mão por tipo de prova: só «igual» e «superconjunto»
+    /// abrem. Uma recusa é `PermissionDenied` antes de qualquer socket e nomeia o alvo; nada chega aos recetores. Uma
+    /// abertura põe bytes no fio do recetor em loopback.
+    #[test]
+    fn a_saida_so_abre_os_alvos_que_a_prova_cobre() {
+        use std::sync::Arc;
+        // A prova para alvos de rede vem da guarda (sonda injetada a medir «sem WiFi»): só o led-hal a emite.
+        let guarda = led_hal::WifiBlockGuard::com_comandos(Arc::new(|| Ok(String::new())), Arc::new(|_: &str| None));
+        let emitir = |alvos: &[SocketAddr]| guarda.autorizar(alvos).em_partes().1.expect("a guarda injetada mede sem WiFi");
+        let rede: SocketAddr = "192.0.2.10:4048".parse().unwrap(); // TEST-NET-1 (RFC 5737): nunca é um rig
+        // (tipo de prova, abre?) — escrito à mão
+        let tipos: [(&str, bool); 5] =
+            [("vazia", false), ("subconjunto", false), ("igual", true), ("superconjunto", true), ("disjunta", false)];
+        let mut casos = 0;
+        for proto in ["ddp", "artnet", "sacn"] {
+            for saida in ["1 alvo", "2 alvos", "mista"] {
+                for (tipo, abre) in tipos {
+                    let (r1, a1) = recetor();
+                    let (_r2, a2) = recetor();
+                    let (_r3, fora) = recetor();
+                    r1.set_read_timeout(Some(std::time::Duration::from_millis(if abre { 2000 } else { 100 }))).unwrap();
+                    let alvos: Vec<SocketAddr> = match saida {
+                        "1 alvo" => vec![a1],
+                        "2 alvos" => vec![a1, a2],
+                        _ => vec![a1, rede],
+                    };
+                    let cobertos: Vec<SocketAddr> = match tipo {
+                        "vazia" => vec![],
+                        // o último alvo fica de fora (com 1 alvo, é a prova vazia)
+                        "subconjunto" => alvos[..alvos.len() - 1].to_vec(),
+                        "igual" => alvos.clone(),
+                        "superconjunto" => [alvos.clone(), vec![fora]].concat(),
+                        _ => vec![fora],
+                    };
+                    let prova = emitir(&cobertos);
+                    let caso = format!("{proto} · {saida} · prova {tipo}");
+                    match OutputManager::open(saida_com(proto, &alvos), &prova) {
+                        Ok(om) => {
+                            assert!(abre, "{caso}: abriu sem a prova cobrir todos os alvos");
+                            om.send(&frame(8, 200)).unwrap_or_else(|e| panic!("{caso}: {e:?}"));
+                            let mut buf = [0u8; 2048];
+                            let n = r1.recv(&mut buf).unwrap_or_else(|e| panic!("{caso}: nada chegou ao recetor: {e}"));
+                            assert!(n > 0, "{caso}");
+                        }
+                        Err(e) => {
+                            assert!(!abre, "{caso}: recusou com a prova a cobrir todos os alvos: {e}");
+                            assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{caso}: {e}");
+                            let primeiro = alvos.iter().find(|a| !cobertos.contains(a)).unwrap();
+                            assert!(e.to_string().contains(&primeiro.to_string()), "{caso}: a recusa nomeia {primeiro}: {e}");
+                            let mut buf = [0u8; 2048];
+                            assert!(r1.recv(&mut buf).is_err(), "{caso}: nada pode chegar ao recetor");
+                        }
+                    }
+                    casos += 1;
+                }
+            }
+        }
+        assert_eq!(casos, 3 * 3 * 5, "3 protocolos × 3 saídas × 5 provas");
+    }
+
+    // ── Q5: as primitivas de saída só no `OutputManager::open`, e a cobertura antes delas ───────────────
+
+    use quote::ToTokens;
+
+    fn tokens(t: &impl ToTokens) -> String {
+        t.to_token_stream().to_string()
+    }
+
+    fn e_cfg_test(attrs: &[syn::Attribute]) -> bool {
+        attrs.iter().any(|a| {
+            let t = tokens(&a.meta);
+            a.path().is_ident("cfg") && (t == "cfg (test)" || t.starts_with("cfg (all (test ,"))
+        })
+    }
+
+    /// Os construtores de saída de rede (led-player, led-protocols) — o que abre sockets para o rig.
+    const PRIMITIVAS: [&str; 4] = ["DdpOutput", "ArtNetDevice", "SacnDevice", "DdpDevice"];
+
+    #[derive(Default)]
+    struct Primitivas {
+        contexto: Vec<String>,
+        /// (contexto `Tipo::fn` ou `fn`, caminho) de cada uso de uma primitiva em produção.
+        usos: Vec<(String, String)>,
+    }
+
+    impl<'ast> syn::visit::Visit<'ast> for Primitivas {
+        fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+            if !e_cfg_test(&m.attrs) { syn::visit::visit_item_mod(self, m); }
+        }
+        fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+            self.contexto.push(tokens(&i.self_ty).replace(' ', ""));
+            syn::visit::visit_item_impl(self, i);
+            self.contexto.pop();
+        }
+        fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+            let tipo = self.contexto.last().cloned().unwrap_or_default();
+            self.contexto.push(format!("{tipo}::{}", f.sig.ident));
+            syn::visit::visit_impl_item_fn(self, f);
+            self.contexto.pop();
+        }
+        fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+            if e_cfg_test(&f.attrs) { return; }
+            self.contexto.push(f.sig.ident.to_string());
+            syn::visit::visit_item_fn(self, f);
+            self.contexto.pop();
+        }
+        fn visit_path(&mut self, p: &'ast syn::Path) {
+            let segs: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
+            let primitiva = segs.iter().any(|s| PRIMITIVAS.contains(&s.as_str()))
+                || segs.last().is_some_and(|s| s == "bind_sender")
+                || segs.windows(2).any(|w| w[0] == "UdpSocket" && w[1] == "bind");
+            if primitiva {
+                self.usos.push((self.contexto.last().cloned().unwrap_or_else(|| "<item>".into()), segs.join("::")));
+            }
+            syn::visit::visit_path(self, p);
+        }
+        fn visit_use_rename(&mut self, r: &'ast syn::UseRename) {
+            if PRIMITIVAS.contains(&r.ident.to_string().as_str()) {
+                self.usos.push(("use".into(), format!("{} as {}", r.ident, r.rename)));
+            }
+        }
+    }
+
+    /// O que é permitido: os 3 construtores no `OutputManager::open` (output.rs), e o socket do ArtPoll do hwcheck
+    /// (não é saída de show). Mais nada, em nenhum ficheiro de produção do crate.
+    fn verificar_primitivas(ficheiro: &str, f: &syn::File) {
+        use syn::visit::Visit;
+        let mut v = Primitivas::default();
+        v.visit_file(f);
+        let fora: Vec<&(String, String)> = v
+            .usos
+            .iter()
+            .filter(|(ctx, caminho)| {
+                let no_open = ficheiro == "output.rs" && ctx == "OutputManager::open"
+                    && PRIMITIVAS.iter().any(|p| caminho.contains(p));
+                let artpoll = ficheiro == "bin/lumyx-hwcheck.rs" && ctx == "medir_artpoll" && caminho == "UdpSocket::bind";
+                !(no_open || artpoll)
+            })
+            .collect();
+        assert!(fora.is_empty(), "{ficheiro}: primitiva de saída fora do OutputManager::open (Q5): {fora:?}");
+    }
+
+    /// No `OutputManager::open`, a verificação de cobertura (`cobre`) vem ANTES do primeiro construtor.
+    fn verificar_cobertura_primeiro(f: &syn::File) {
+        let mut corpo = None;
+        for it in &f.items {
+            if let syn::Item::Impl(i) = it {
+                if tokens(&i.self_ty) == "OutputManager" {
+                    for ii in &i.items {
+                        if let syn::ImplItem::Fn(x) = ii {
+                            if x.sig.ident == "open" { corpo = Some(tokens(&x.block)); }
+                        }
+                    }
+                }
+            }
+        }
+        let corpo = corpo.expect("OutputManager::open existe");
+        let cobre = corpo.find("cobre").expect("o open verifica a cobertura");
+        let primeiro = PRIMITIVAS.iter().filter_map(|p| corpo.find(p)).min().expect("o open constrói as saídas");
+        assert!(cobre < primeiro, "a cobertura tem de vir antes do primeiro construtor (TD-040)");
+        let antes = &corpo[..primeiro];
+        assert!(antes.contains("return Err"), "um alvo não coberto devolve erro antes de construir");
+    }
+
+    #[test]
+    fn as_primitivas_de_saida_so_abrem_no_output_manager_open_depois_da_cobertura() {
+        fn andar(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() { andar(&p, out) } else if p.extension().is_some_and(|x| x == "rs") { out.push(p) }
+            }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut ficheiros = Vec::new();
+        andar(&src, &mut ficheiros);
+        assert!(ficheiros.len() >= 10, "premissa: leu o src ({})", ficheiros.len());
+        for p in &ficheiros {
+            let nome = p.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
+            let f = syn::parse_file(&std::fs::read_to_string(p).unwrap().replace("\r\n", "\n")).unwrap();
+            verificar_primitivas(&nome, &f);
+        }
+        verificar_cobertura_primeiro(&syn::parse_file(&include_str!("output.rs").replace("\r\n", "\n")).unwrap());
+        // controlo negativo dos detetores (KB-012)
+        for (ficheiro, isca) in [
+            ("run.rs", "fn f() { let _ = led_protocols::SacnDevice::unicast(1, a, c, \"x\"); }"),
+            ("run.rs", "fn f() { let _ = led_player::DdpOutput::with_limits(a, 1, c, 1, 1); }"),
+            ("run.rs", "use led_protocols::ArtNetDevice as Saida;"),
+            ("stage.rs", "fn f() { let _ = led_protocols::bind_sender(None); }"),
+            ("output.rs", "impl OutputManager { fn outra() { let _ = led_protocols::ArtNetDevice::unicast(1, a); } }"),
+            ("bin/lumyx-hwcheck.rs", "fn medir_aceitacao() { let _ = std::net::UdpSocket::bind(a); }"),
+        ] {
+            let f = syn::parse_file(isca).unwrap();
+            assert!(std::panic::catch_unwind(|| verificar_primitivas(ficheiro, &f)).is_err(), "não visto: {ficheiro}: {isca}");
+        }
+        let depois = syn::parse_file(
+            "impl OutputManager { fn open() { let d = led_protocols::SacnDevice::unicast(1, a, c, \"x\"); if !prova.cobre(&a) { return Err(e); } } }",
+        )
+        .unwrap();
+        assert!(std::panic::catch_unwind(|| verificar_cobertura_primeiro(&depois)).is_err(), "cobertura depois do construtor não vista");
     }
 }

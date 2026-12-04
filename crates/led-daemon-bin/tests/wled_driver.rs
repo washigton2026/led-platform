@@ -46,7 +46,7 @@ fn socket() -> UdpSocket {
 
 /// Envia **um** frame e devolve todos os datagramas que chegaram.
 fn um_frame(cfg: OutputConfig, sock: &UdpSocket, pixels: Vec<PixelColor>) -> Vec<Vec<u8>> {
-    let om = OutputManager::open(cfg).expect("abrir saída");
+    let om = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.expect("abrir saída");
     om.send(&led_core::LogicalFrame::new(pixels, 0)).expect("enviar");
     let mut out = Vec::new();
     let mut buf = [0u8; 4096];

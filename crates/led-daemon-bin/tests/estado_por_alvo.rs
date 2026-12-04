@@ -114,7 +114,7 @@ fn o_status_distingue_o_no_morto_dos_que_acenderam() {
         },
     ];
 
-    let mgr = OutputManager::open(cfg)
+    let mgr = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }
         .expect("o `connect` a 127.0.0.1:1 passa em Ubuntu e macOS (medido, C0.3); se a \
                  abertura falhou, este teste deixou de exercitar o que afirma");
 

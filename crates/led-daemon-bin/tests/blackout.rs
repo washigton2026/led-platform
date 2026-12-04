@@ -45,7 +45,7 @@ fn saida() -> (OutputManager, UdpSocket) {
     let perfil = profile_by_name("esp32-poe-wled-ddp").expect("preset do catálogo");
     let cfg = OutputConfig::resolve(&perfil, &sock.local_addr().unwrap().to_string(), PX)
         .expect("resolver");
-    (OutputManager::open(cfg).expect("abrir saída"), sock)
+    ({ let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.expect("abrir saída"), sock)
 }
 
 /// Os bytes de píxel do primeiro datagrama que chegar.
@@ -197,7 +197,7 @@ fn o_escape_por_device_poupa_o_no_declarado_e_apaga_os_outros() {
     // O SEGUNDO nó escapa. Declarado na instância, como a decisão 7 exige.
     cfg.alvos[1].escapa_blackout = true;
 
-    let om = OutputManager::open(cfg).expect("abrir");
+    let om = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.expect("abrir");
     om.blackout_accionar();
     om.send(&LogicalFrame::new(vec![COR; 3000], 0)).unwrap();
 
@@ -223,7 +223,7 @@ fn sem_escape_declarado_todos_os_nos_apagam() {
         "por omissão NENHUM nó escapa — um escape por acidente seria falsa segurança"
     );
 
-    let om = OutputManager::open(cfg).expect("abrir");
+    let om = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.expect("abrir");
     om.blackout_accionar();
     om.send(&LogicalFrame::new(vec![COR; 3000], 0)).unwrap();
     assert!(e_todo_preto(&recebido(&a)), "nó 1 preto");
