@@ -66,6 +66,30 @@ entrada, não estrutural; fica aqui. «estrutural, sem ADR» = não promovida no
 
 ---
 
+### 2026-12-04b — TD-041 aberto: o lumyx-hwcheck e o led-player enviam ao rig sem guarda (ADR-0005)
+
+**Done.**
+- TD-041 registado: `open`, High, área do ADR-0005.
+  - Origem: o recon do accept do TD-040, só leitura sobre 537da60.
+  - O `lumyx-hwcheck` (bin/lumyx-hwcheck.rs:318, 365, 409) envia frames ao rig sem nenhuma guarda de rede.
+  - O `led-player` (main.rs:376, 412) também.
+- TD-029: nos limites declarados entra o (vi), que aponta para o TD-041. O TD-029 fecha à mesma: o seu âmbito era o
+  pré-voo do daemon.
+- CLAUDE.md: 39 TD · 25 OK · 12 open.
+
+**Pending.**
+- TD-041 precisa de accept próprio. required_fix:
+  - guarda obrigatória nos dois binários;
+  - no hwcheck, medir sobre WiFi só com uma flag explícita (origem `Medicao`).
+- TD-040: accept v2 com as respostas do proprietário, em `~/lumyx-evidence/2026-12-04-td040/`. Nenhum código antes do
+  merge deste fecho.
+
+**Decisions.**
+- Decisão A do proprietário (2026-12-04): o TD-041 entra já, no mesmo ramo do fecho do TD-029, num commit novo.
+- O hwcheck e o player ficam fora da fatia do TD-040 (resposta Q7).
+
+---
+
 ### 2026-12-04 — TD-029 fechado: CI da main 537da60 lida; evidência de fecho (N1, só documentação)
 
 **Done.**
