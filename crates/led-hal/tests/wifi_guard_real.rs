@@ -2,7 +2,7 @@
 //!
 //! Os testes unitários de `network_guard.rs` correm com `cfg(test)`: uma variante `#[cfg(not(test))]` de um helper
 //! existiria só no binário de produção e nenhum deles a veria. Este ficheiro é um binário de integração, ou seja,
-//! compila o led-hal como uma dependência normal (sem `cfg(test)`) e compara `WifiBlockGuard.check()` com um ORÁCULO
+//! compila o led-hal como uma dependência normal (sem `cfg(test)`) e compara `WifiBlockGuard::real().check()` com um ORÁCULO
 //! INDEPENDENTE: os mesmos comandos/ficheiros do sistema, lidos com regras escritas aqui e sem nenhuma função do
 //! produto.
 //!
@@ -20,7 +20,7 @@ use led_hal::NetworkPolicyError;
 /// Só macOS/Linux: os únicos chamadores são os testes com oráculo dessas plataformas (accept v3 §6.2).
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn comparar(ativas: Vec<String>, duvida: bool) {
-    verificar(WifiBlockGuard.check(), &ativas, duvida);
+    verificar(WifiBlockGuard::real().check(), &ativas, duvida);
     let filho = std::process::Command::new(std::env::current_exe().expect("o binário deste teste"))
         .args(["--exact", "filho_com_ambiente_limpo_imprime_o_veredito", "--nocapture", "--test-threads=1"])
         .env_clear()
@@ -30,7 +30,7 @@ fn comparar(ativas: Vec<String>, duvida: bool) {
     let saida = String::from_utf8_lossy(&filho.stdout).to_string() + &String::from_utf8_lossy(&filho.stderr);
     assert!(filho.status.success(), "o filho falhou: {saida}");
     let linha = saida.lines().find_map(|l| l.split_once("VEREDITO_FILHO=").map(|(_, v)| v)).unwrap_or_else(|| panic!("sem veredito: {saida}"));
-    assert_eq!(linha, format!("{:?}", WifiBlockGuard.check()), "o veredito com o ambiente limpo é o mesmo");
+    assert_eq!(linha, format!("{:?}", WifiBlockGuard::real().check()), "o veredito com o ambiente limpo é o mesmo");
 }
 
 /// A marca que distingue a corrida-filho (o ambiente é limpo, por isso nada mais a pode definir).
@@ -41,7 +41,7 @@ const MARCA_DO_FILHO: &str = "LUMYX_R85C_FILHO_AMBIENTE_LIMPO";
 fn filho_com_ambiente_limpo_imprime_o_veredito() {
     if std::env::var_os(MARCA_DO_FILHO).is_some() {
         assert_eq!(std::env::vars_os().count(), 1, "o ambiente do filho tem só a marca");
-        println!("VEREDITO_FILHO={:?}", WifiBlockGuard.check());
+        println!("VEREDITO_FILHO={:?}", WifiBlockGuard::real().check());
     }
 }
 
@@ -58,7 +58,7 @@ fn verificar(real: Result<(), NetworkPolicyError>, ativas: &[String], duvida: bo
         }
         (Err(NetworkPolicyError::ProbeFailed { .. }), true, true) => {}
         (Ok(()), true, false) => {}
-        _ => panic!("WifiBlockGuard.check() real = {real:?}; oráculo: ativas={ativas:?} dúvida={duvida}"),
+        _ => panic!("WifiBlockGuard::real().check() real = {real:?}; oráculo: ativas={ativas:?} dúvida={duvida}"),
     }
 }
 

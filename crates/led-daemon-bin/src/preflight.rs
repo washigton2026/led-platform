@@ -85,32 +85,14 @@ impl DevicePresence for ArtPollPresence {
 }
 
 pub use medicao::Detalhe;
-pub use override_da_cli::AssumeNoWifi;
+/// O token do override vive no led-hal desde o TD-040 (Q3); o caminho antigo continua a funcionar.
+pub use led_hal::AssumeNoWifi;
 pub use politica_rede::{decidir_rede, fio_de, DecisaoRede, Fio, Sonda, Veredito};
 pub use relatorio::Preflight;
 
-/// **O override do operador como TOKEN (TD-029, R8.5 — NV10).**
-///
-/// `--assume-no-wifi` deixa de ser um `bool` que qualquer código pode pôr a `true`: é um valor
-/// de um tipo sem campos públicos, e o seu ÚNICO construtor lê um argumento da linha de
-/// comando. O pré-voo recebe-o (`Option<&AssumeNoWifi>`) e não o pode fabricar nem forçar.
-pub mod override_da_cli {
-    /// O operador passou `--assume-no-wifi` NESTA execução.
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct AssumeNoWifi {
-        _so_pela_cli: (),
-    }
-
-    impl AssumeNoWifi {
-        /// O único construtor. `Some` sse um dos argumentos é exatamente `--assume-no-wifi`.
-        /// Em produção é chamado só pelo parser da CLI (`main.rs`), com o argumento que leu.
-        pub fn da_linha_de_comando<S: AsRef<str>>(argv: &[S]) -> Option<Self> {
-            argv.iter()
-                .any(|a| a.as_ref() == "--assume-no-wifi")
-                .then_some(AssumeNoWifi { _so_pela_cli: () })
-        }
-    }
-}
+// O override do operador como TOKEN (TD-029, R8.5 — NV10): um tipo sem campos públicos cujo ÚNICO
+// construtor lê um argumento da linha de comando. Desde o TD-040 (Q3) vive em `led_hal::AssumeNoWifi`,
+// porque é o led-hal que emite a prova com origem `Override`.
 
 /// **A política de rede do pré-voo (D1–D3 do TD-029), provada por TIPOS (R7.1, R8.5).**
 ///
@@ -1304,7 +1286,7 @@ mod tests {
         assert_eq!(pre_prod.matches("fio_de(").count(), 2, "fio_de: 1 definição + 1 chamada (X1/X10)");
         assert_eq!(pre_prod.matches("todos_loopback").count(), 0, "o Fio vem só de fio_de (X1/X10)");
         assert_eq!((literais, all_clear, escritas), (1, 0, 0), "o PreflightReport só nasce em Preflight::novo (NV8)");
-        assert_eq!((token_prod, token_main), (2, 1), "o token: 1 definição + 1 criação, no parser da CLI (NV10)");
+        assert_eq!((token_prod, token_main), (1, 1), "o token: 1 criação, no parser da CLI (NV10); a definição está no led-hal desde o TD-040 (Q3), e o estrutural do workspace é `o_token_do_override_so_nasce_no_parser_da_cli`");
 
         let fonte = sem_comentarios(&include_str!("preflight.rs").replace("\r\n", "\n"));
         let politica = &fonte[fonte.find("pub mod politica_rede {").unwrap()..fonte.find("pub mod medicao {").unwrap()];

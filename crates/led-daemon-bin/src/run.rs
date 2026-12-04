@@ -85,7 +85,7 @@ pub struct Outcome {
 /// regra que o repo já aplica ao `SimulatorDevice`).
 fn guarda_para(cfg: &Config) -> Box<dyn NetworkGuard> {
     if !cfg.output.is_empty() {
-        Box::new(WifiBlockGuard)
+        Box::new(WifiBlockGuard::real())
     } else {
         Box::new(PermissiveGuard)
     }
@@ -731,7 +731,7 @@ mod tests {
     /// processo e a guarda é a permissiva — também fixado, para a tabela ser a regra inteira.
     #[test]
     fn g1_guarda_para_com_saida_e_sempre_a_real_em_todas_as_combinacoes() {
-        let real = WifiBlockGuard.name();
+        let real = WifiBlockGuard::real().name();
         let permissiva = PermissiveGuard.name();
         let flag = crate::preflight::AssumeNoWifi::da_linha_de_comando(&["--assume-no-wifi"]);
         assert!(flag.is_some(), "premissa: o token do override existe");
@@ -786,15 +786,15 @@ mod tests {
     fn g1_o_estrutural_ve_as_formas_da_ronda_8c() {
         // Normalizado: no checkout Windows o `include_str!` traz `\r\n` e as âncoras abaixo levam `\n`.
         let base = include_str!("run.rs").replace("\r\n", "\n");
-        let gp = "    if !cfg.output.is_empty() {\n        Box::new(WifiBlockGuard)";
+        let gp = "    if !cfg.output.is_empty() {\n        Box::new(WifiBlockGuard::real())";
         let rwc = "    let guard = guarda_para(cfg);\n    run_with_control_com(";
         let iscas: [(&str, &str, &str); 6] = [
-            ("G1L", gp, "    let local = cfg.output.iter().any(|o| o.contains(\"127.0.0.1\") || o.contains(\"localhost\"));\n    if !cfg.output.is_empty() && !local {\n        Box::new(WifiBlockGuard)"),
-            ("G1F", gp, "    if !cfg.output.is_empty() && !cfg.output[0].starts_with(\"127.\") {\n        Box::new(WifiBlockGuard)"),
+            ("G1L", gp, "    let local = cfg.output.iter().any(|o| o.contains(\"127.0.0.1\") || o.contains(\"localhost\"));\n    if !cfg.output.is_empty() && !local {\n        Box::new(WifiBlockGuard::real())"),
+            ("G1F", gp, "    if !cfg.output.is_empty() && !cfg.output[0].starts_with(\"127.\") {\n        Box::new(WifiBlockGuard::real())"),
             ("G1M", rwc, "    let guard: Box<dyn NetworkGuard> = if inicial.is_some() { guarda_para(cfg) } else { Box::new(PermissiveGuard) };\n    run_with_control_com("),
             ("G1A", rwc, "    let guard: Box<dyn NetworkGuard> = if cfg.autoplay { guarda_para(cfg) } else { Box::new(PermissiveGuard) };\n    run_with_control_com("),
             ("G1I", rwc, "    let guard: Box<dyn NetworkGuard> = if cfg.integrity == Integrity::AssumedByOperator { guarda_para(cfg) } else { Box::new(PermissiveGuard) };\n    run_with_control_com("),
-            ("G1", gp, "    if !cfg.output.is_empty() && cfg.assume_no_wifi.is_none() {\n        Box::new(WifiBlockGuard)"),
+            ("G1", gp, "    if !cfg.output.is_empty() && cfg.assume_no_wifi.is_none() {\n        Box::new(WifiBlockGuard::real())"),
         ];
         for (id, antigo, novo) in iscas {
             assert_eq!(base.matches(antigo).count(), 1, "{id}: âncora não única");
@@ -808,7 +808,7 @@ mod tests {
     /// CRLF esconde a âncora de texto, e o `replace("\r\n", "\n")` devolve-a.
     #[test]
     fn as_ancoras_de_texto_sobrevivem_ao_crlf() {
-        let gp = "    if !cfg.output.is_empty() {\n        Box::new(WifiBlockGuard)";
+        let gp = "    if !cfg.output.is_empty() {\n        Box::new(WifiBlockGuard::real())";
         let crlf = include_str!("run.rs").replace("\r\n", "\n").replace('\n', "\r\n");
         assert_eq!(crlf.matches(gp).count(), 0, "sem normalizar, o CRLF esconde a âncora");
         assert_eq!(crlf.replace("\r\n", "\n").matches(gp).count(), 1, "normalizado, a âncora volta");
@@ -909,7 +909,7 @@ mod tests {
         assert_eq!(v.impl_guard, 0, "(a) `impl NetworkGuard for …` em produção");
         assert_eq!(v.fns.get("guarda_para").map(Vec::len), Some(1), "(b) `guarda_para` único em produção");
         let esperado = "fn guarda_para(cfg: &Config) -> Box<dyn NetworkGuard> { \
-            if !cfg.output.is_empty() { Box::new(WifiBlockGuard) } else { Box::new(PermissiveGuard) } }";
+            if !cfg.output.is_empty() { Box::new(WifiBlockGuard::real()) } else { Box::new(PermissiveGuard) } }";
         assert_eq!(v.fns["guarda_para"][0], tokens(&syn::parse_str::<syn::ItemFn>(esperado).unwrap()), "(b) o `guarda_para`");
         assert_eq!(v.chamadas, vec!["run".to_string(), "run_with_control".to_string()], "(c) quem nomeia `guarda_para`");
         assert_eq!(v.lets_guard, 2, "(c) ligações `let guard` em produção");
