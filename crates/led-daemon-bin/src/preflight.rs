@@ -9,8 +9,8 @@
 //!
 //! ## As sondas são injetadas
 //!
-//! [`preflight`] recebe [`NetworkGuard`] e [`DevicePresence`] como **dados**, não os
-//! constrói. É a mesma disciplina do validador do ADR-0018, e é o que torna a *lógica* do
+//! [`preflight`] recebe a [`WifiBlockGuard`] (nos testes, com a sonda injetável — TD-040, Q8) e o
+//! [`DevicePresence`] como **dados**, não os constrói. É a mesma disciplina do validador do ADR-0018, e é o que torna a *lógica* do
 //! pré-voo falsificável sem rede, sem WiFi e sem hardware — que é precisamente a parte que
 //! não se pode testar no rig quando o rig não existe.
 //!
@@ -35,7 +35,7 @@
 
 use crate::loader::Integrity;
 use crate::output::OutputConfig;
-use led_hal::NetworkGuard;
+use led_hal::WifiBlockGuard;
 use std::net::IpAddr;
 use std::time::Duration;
 
@@ -231,7 +231,7 @@ pub mod politica_rede {
 /// [`Detalhe::notices`] os lê — para o journal. O pré-voo não vê o texto do erro.
 pub mod medicao {
     use super::politica_rede::{DecisaoRede, Sonda};
-    use led_hal::{NetworkGuard, NetworkPolicyError};
+    use led_hal::{NetworkGuard, NetworkPolicyError, WifiBlockGuard};
 
     /// **A frase fixa de cada chave do journal — tabela ÚNICA (TD-029 R8.5b, X2–X5).** As marcas
     /// `{…}` são substituídas pelo que a guarda disse. Mudar uma frase é mudar o que o operador lê
@@ -282,7 +282,7 @@ pub mod medicao {
 
     /// Consulta a guarda UMA vez e reduz o resultado à entrada do decisor, **descartando o
     /// payload**: os padrões só olham para a variante (`{ .. }`).
-    pub fn medir(guard: &dyn NetworkGuard) -> (Sonda, bool, Detalhe) {
+    pub fn medir(guard: &WifiBlockGuard) -> (Sonda, bool, Detalhe) {
         let medido = guard.check();
         let (sonda, wifi_ativo) = match &medido {
             Ok(()) => (Sonda::Mediu, false),
@@ -391,7 +391,7 @@ pub mod relatorio {
 pub fn preflight(
     integrity: Integrity,
     output: Option<&OutputConfig>,
-    guard: &dyn NetworkGuard,
+    guard: &WifiBlockGuard,
     presence: &dyn DevicePresence,
     override_da_cli: Option<&AssumeNoWifi>,
 ) -> Preflight {
@@ -506,21 +506,22 @@ fn presenca_de_todos(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use led_hal::{NetworkPolicyError, PermissiveGuard};
+    use led_hal::{NetworkGuard, NetworkPolicyError, WifiBlockGuard};
+    use std::sync::Arc;
 
     /// O token do override como o parser da CLI o cria (o único construtor).
     fn token(flag: bool) -> Option<AssumeNoWifi> {
         if flag { AssumeNoWifi::da_linha_de_comando(&["--assume-no-wifi"]) } else { None }
     }
 
-    struct GuardaFalsa(Result<(), NetworkPolicyError>);
-    impl NetworkGuard for GuardaFalsa {
-        fn check(&self) -> Result<(), NetworkPolicyError> {
-            self.0.clone()
-        }
-        fn name(&self) -> &'static str {
-            "falsa"
-        }
+    /// O nome da guarda com a sonda injetada por comandos (led-hal).
+    const INJETADA: &str = "WifiBlockGuard [sonda injetada: comandos macOS]";
+
+    /// **TD-040 (Q6, Q8 (i)): a guarda é sempre a `WifiBlockGuard`.** A sonda é injetada por `com_comandos`: o
+    /// `networksetup` injetado devolve o erro do caso, que o `probe_macos_com` propaga sem o tocar; `Ok(())` são zero
+    /// portas Wi-Fi. É o substituto da antiga `GuardaFalsa`, com o mesmo payload, e o nome diz que é injetada.
+    fn injetada(r: Result<(), NetworkPolicyError>) -> WifiBlockGuard {
+        WifiBlockGuard::com_comandos(Arc::new(move || r.clone().map(|()| String::new())), Arc::new(|_: &str| None))
     }
     struct SondaFalsa(Presence);
     impl DevicePresence for SondaFalsa {
@@ -569,7 +570,7 @@ mod tests {
         preflight(
             Integrity::AssumedByOperator,
             Some(&saida()),
-            &GuardaFalsa(g),
+            &injetada(g),
             &SondaFalsa(p),
             None,
         )
@@ -613,7 +614,7 @@ mod tests {
         let pf = preflight(
             Integrity::AssumedByOperator,
             Some(&cfg),
-            &GuardaFalsa(Err(NetworkPolicyError::WifiActive { interfaces: vec!["en0".into()] })),
+            &injetada(Err(NetworkPolicyError::WifiActive { interfaces: vec!["en0".into()] })),
             &SondaFalsa(Presence::AllPresent),
             None,
         );
@@ -657,7 +658,7 @@ mod tests {
         let pf = preflight(
             Integrity::AssumedByOperator,
             Some(&cfg),
-            &GuardaFalsa(Err(NetworkPolicyError::WifiActive { interfaces: vec!["en0".into()] })),
+            &injetada(Err(NetworkPolicyError::WifiActive { interfaces: vec!["en0".into()] })),
             &SondaFalsa(Presence::AllPresent),
             None,
         );
@@ -698,7 +699,7 @@ mod tests {
             sondados: std::cell::RefCell::new(Vec::new()),
         };
         let pf =
-            preflight(Integrity::AssumedByOperator, Some(&cfg), &GuardaFalsa(Ok(())), &sonda, None);
+            preflight(Integrity::AssumedByOperator, Some(&cfg), &injetada(Ok(())), &sonda, None);
 
         assert_eq!(
             sonda.sondados.borrow().len(),
@@ -765,7 +766,7 @@ mod tests {
         preflight(
             Integrity::AssumedByOperator,
             Some(&saida()),
-            &GuardaFalsa(g),
+            &injetada(g),
             &SondaFalsa(Presence::AllPresent),
             token(assume_no_wifi).as_ref(),
         )
@@ -858,7 +859,8 @@ mod tests {
         let pf = preflight(
             Integrity::AssumedByOperator,
             None,
-            &PermissiveGuard,
+            // sem saída a guarda nem é consultada: mesmo uma que mediria WiFi ativo não muda nada
+            &injetada(Err(NetworkPolicyError::WifiActive { interfaces: vec!["en0".into()] })),
             &SondaFalsa(Presence::AllPresent),
             None,
         );
@@ -873,7 +875,7 @@ mod tests {
             let pf = preflight(
                 Integrity::NotVerified,
                 saida_cfg,
-                &PermissiveGuard,
+                &injetada(Ok(())),
                 &SondaFalsa(Presence::AllPresent),
                 None,
             );
@@ -895,7 +897,7 @@ mod tests {
             Integrity::AssumedByOperator,
             Some(&cfg),
             // Uma guarda que reprovaria SEMPRE: se fosse consultada, o teste falhava.
-            &GuardaFalsa(Err(NetworkPolicyError::WifiActive { interfaces: vec!["en0".into()] })),
+            &injetada(Err(NetworkPolicyError::WifiActive { interfaces: vec!["en0".into()] })),
             &SondaFalsa(Presence::AllPresent),
             None,
         );
@@ -930,7 +932,7 @@ mod tests {
         let pf = preflight(
             Integrity::AssumedByOperator,
             Some(&cfg),
-            &GuardaFalsa(Ok(())),
+            &injetada(Ok(())),
             &SondaFalsa(Presence::Missing(vec!["192.168.2.156".into()])),
             None,
         );
@@ -1098,18 +1100,16 @@ mod tests {
         v
     }
 
-    /// Os nomes REAIS das guardas (`led-hal`) e um de teste (N2, N4, NV4).
-    const NOMES_DE_GUARDA: [&str; 3] =
-        ["WifiBlockGuard (WiFi-forbidden enforcement)", "PermissiveGuard (no enforcement)", "guarda-teste"];
+    /// Os nomes de guarda que os testes conseguem produzir. Até ao TD-040 eram 3 (a real, a permissiva e uma de teste:
+    /// N2, N4, NV4 — a decisão não pode depender do nome). Com `&WifiBlockGuard` concreto (Q6) o nome já não varia
+    /// por tipo: fica o da guarda injetada. A dimensão «nome» passou a ser garantida pelo tipo.
+    const NOMES_DE_GUARDA: [&str; 1] = [INJETADA];
 
-    struct GuardaNomeada(Result<(), E>, &'static str);
-    impl NetworkGuard for GuardaNomeada {
-        fn check(&self) -> Result<(), NetworkPolicyError> {
-            self.0.clone()
-        }
-        fn name(&self) -> &'static str {
-            self.1
-        }
+    /// A guarda injetada com o resultado `r`, confirmando o nome que os testes esperam no journal.
+    fn nomeada(r: Result<(), E>, nome: &str) -> WifiBlockGuard {
+        let g = injetada(r);
+        assert_eq!(g.name(), nome, "premissa: o nome da guarda injetada");
+        g
     }
 
     /// Os 5 nós do rig real (ADR-0029: um show repartido por 5 controladores), em rede.
@@ -1175,7 +1175,7 @@ mod tests {
                             let pf = preflight(
                                 Integrity::AssumedByOperator,
                                 Some(&cfg),
-                                &GuardaNomeada(r.clone(), nome),
+                                &nomeada(r.clone(), nome),
                                 presenca,
                                 token(ov).as_ref(),
                             );
@@ -1213,14 +1213,14 @@ mod tests {
                 }
             }
         }
-        assert_eq!(casos, 13 * 3 * 2 * 2 * 3, "13 resultados × 3 guardas × override × discovery × 3 presenças");
+        assert_eq!(casos, 13 * 2 * 2 * 3, "13 resultados × override × discovery × 3 presenças (1 nome de guarda desde o TD-040)");
     }
 
     /// Sem fio a proteger, também linha a linha: sem saída e só loopback (5 nós locais).
     #[test]
     fn sem_fio_a_proteger_e_uma_entrada_do_decisor_e_fica_no_journal() {
         for ov in [false, true] {
-            let pf = preflight(Integrity::AssumedByOperator, None, &GuardaNomeada(Err(E::WifiActive { interfaces: vec!["en0".into()] }), "g"), &SondaFalsa(Presence::AllPresent), token(ov).as_ref());
+            let pf = preflight(Integrity::AssumedByOperator, None, &nomeada(Err(E::WifiActive { interfaces: vec!["en0".into()] }), INJETADA), &SondaFalsa(Presence::AllPresent), token(ov).as_ref());
             let k: Vec<&str> = pf.notices().iter().map(|(k, _)| *k).collect();
             assert_eq!(k, ["preflight_vacuous"], "a guarda nem é consultada sem saída");
             assert!(pf.report().network_ok && pf.report().devices_present);
@@ -1228,7 +1228,7 @@ mod tests {
             for (i, a) in cfg.alvos.iter_mut().enumerate() {
                 a.addr = format!("127.0.0.{}:4048", i + 1).parse().unwrap();
             }
-            let pf = preflight(Integrity::AssumedByOperator, Some(&cfg), &GuardaNomeada(Err(E::ProbeFailed { probe: "p", error: "e".into() }), "g"), &SondaFalsa(Presence::Missing(vec!["x".into()])), token(ov).as_ref());
+            let pf = preflight(Integrity::AssumedByOperator, Some(&cfg), &nomeada(Err(E::ProbeFailed { probe: "p", error: "e".into() }), INJETADA), &SondaFalsa(Presence::Missing(vec!["x".into()])), token(ov).as_ref());
             let k: Vec<&str> = pf.notices().iter().map(|(k, _)| *k).collect();
             assert_eq!(k, ["network_local", "devices_unverified"]);
             assert!(pf.notices()[0].1.contains("127.0.0.5"), "os 5 endereços locais nomeados");
@@ -1307,8 +1307,8 @@ mod tests {
     /// pré-voos (discovery ligado e desligado); e um com a sonda OK (sem aviso de USO).
     #[test]
     fn filho_dois_pre_voos_com_override() {
-        let falhou = || GuardaNomeada(Err(E::ProbeFailed { probe: "sysfs /sys/class/net", error: "/sys/class/net not found".into() }), "WifiBlockGuard (WiFi-forbidden enforcement)");
-        let ok = GuardaNomeada(Ok(()), "WifiBlockGuard (WiFi-forbidden enforcement)");
+        let falhou = || nomeada(Err(E::ProbeFailed { probe: "sysfs /sys/class/net", error: "/sys/class/net not found".into() }), INJETADA);
+        let ok = nomeada(Ok(()), INJETADA);
         let t = token(true);
         let presenca = PresencaMista { calados: &[], indisponiveis: &["192.168.2.163"] };
         let _ = preflight(Integrity::AssumedByOperator, Some(&rig_real(true)), &falhou(), &presenca, t.as_ref());
@@ -1389,7 +1389,7 @@ mod tests {
                     a.addr = std::net::SocketAddr::new(ip, 4048);
                 }
                 let pf = preflight(Integrity::AssumedByOperator, Some(&cfg),
-                    &GuardaNomeada(Err(E::WifiActive { interfaces: vec!["en0".into()] }), "g"),
+                    &nomeada(Err(E::WifiActive { interfaces: vec!["en0".into()] }), INJETADA),
                     &SondaFalsa(Presence::AllPresent), None);
                 assert!(!pf.report().network_ok, "{r} na posição {alvo_rede} (caso {posicao}): o WiFi ativo tem de bloquear");
             }
@@ -1399,7 +1399,7 @@ mod tests {
     /// **X2–X5 — o TEXTO COMPLETO de cada chave, escrito à mão** (não gerado pela mesma tabela que testa).
     #[test]
     fn o_journal_tem_o_texto_completo_esperado_por_chave() {
-        let ok_nome = "WifiBlockGuard (WiFi-forbidden enforcement)";
+        let ok_nome = INJETADA;
         type Caso<'a> = (Option<OutputConfig>, Result<(), E>, bool, Vec<(&'a str, String)>);
         let casos: Vec<Caso> = vec![
             (Some(saida()), Ok(()), false, vec![("network_checked", format!("{ok_nome}: sem WiFi ativo"))]),
@@ -1424,7 +1424,7 @@ mod tests {
             ]),
         ];
         for (out, r, ov, esperado) in casos {
-            let pf = preflight(Integrity::AssumedByOperator, out.as_ref(), &GuardaNomeada(r.clone(), ok_nome),
+            let pf = preflight(Integrity::AssumedByOperator, out.as_ref(), &nomeada(r.clone(), ok_nome),
                                &SondaFalsa(Presence::AllPresent), token(ov).as_ref());
             let rede: Vec<(&str, String)> = pf.notices().iter()
                 .filter(|(k, _)| k.starts_with("network_") || *k == "preflight_vacuous")
@@ -1435,7 +1435,7 @@ mod tests {
         for (i, a) in cfg.alvos.iter_mut().enumerate() {
             a.addr = format!("127.0.0.{}:4048", i + 1).parse().unwrap();
         }
-        let pf = preflight(Integrity::AssumedByOperator, Some(&cfg), &GuardaNomeada(Ok(()), "g"), &SondaFalsa(Presence::AllPresent), None);
+        let pf = preflight(Integrity::AssumedByOperator, Some(&cfg), &nomeada(Ok(()), INJETADA), &SondaFalsa(Presence::AllPresent), None);
         assert_eq!(pf.notices()[0], ("network_local", "127.0.0.1 e loopback: nao atravessa interface, ADR-0005 nao se aplica".to_string()));
     }
 
@@ -1492,7 +1492,7 @@ mod tests {
             a.addr = "255.255.255.255:4048".parse().unwrap();
         }
         let pf = preflight(Integrity::AssumedByOperator, Some(&cfg),
-            &GuardaFalsa(Err(NetworkPolicyError::WifiActive { interfaces: vec!["en0".into()] })),
+            &injetada(Err(NetworkPolicyError::WifiActive { interfaces: vec!["en0".into()] })),
             &SondaFalsa(Presence::AllPresent), None);
         assert!(!pf.report().network_ok, "broadcast com WiFi ativo tem de bloquear");
         assert!(!tem(&pf, "network_local"));
