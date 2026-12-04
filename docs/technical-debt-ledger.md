@@ -1824,7 +1824,9 @@ review_by: 2026-10-12
 td_id:     TD-029
 title:     "A guarda do ADR-0005 em Linux (`probe_linux`, led-hal/src/network_guard.rs:229) e o pre-voo do daemon deixam o show arrancar sem verificar o WiFi: operstate ilegivel ou nao-`up`, e qualquer `ProbeUnavailable`, contam como rede OK"
 severity:  High
-status:    open
+status:    closed
+closed_on: 2026-12-04
+closed_by: "PR #47 (R8.5c; head 449fb63, mergeado em 537da60, pais be329e5 + 449fb63). Fecho por ordem do proprietário (2026-12-04), N1, só documentação. Lido no log, job a job: (1) CI do #47 sobre 449fb63, run 47214066726, 9/9 success (windows 1144/0/10, ubuntu 1259/0/10, macOS 1263/0/10); (2) CI da main 537da60, run 47218852126, 9/9 success, os mesmos números; (3) medição no Linux, PR #77 (draft, não mergear), run 47113213543 sobre 79dd1b2, 11/11 batem com o esperado. Verifier ronda 7 PASS (bc32781); falsificador rondas 8–8d; accept v3 + adendas 1–3. Tudo com sha256 no evidence_ref."
 origin:    "ROADMAP 0.8 (candidato) e plano consolidado 0.H; recon e falsificacao (agente separado) a 2026-10-04, por leitura do codigo — nao executado em Linux real. Severidade High decidida pelo operador: guarda de seguranca fail-open."
 source_files: crates/led-hal/src/network_guard.rs, crates/led-daemon-bin/src/preflight.rs, crates/led-daemon-bin/src/run.rs
 context: |
@@ -2004,7 +2006,24 @@ progress: |
   3, sha 46e17512…598e): o ciclo de mutações PARA (critério de paragem: DENTRO em 4 rondas seguidas) e o R8.5c entra no
   #47; K8–K11 → TD-040 (correção no ponto de efeito, accept próprio, depois do #47). Verifier dispensado sobre o commit
   final (docstring + ledger); a ronda 7 foi sobre bc32781.
-review_required: "Mudanças a crates/led-hal/src/network_guard.rs exigem revisão do proprietário antes do merge (limite da classe (b), accept R8.5c v3 §4). Declarado, não imposto por ferramenta: sem CODEOWNERS (decisão do proprietário, 2026-11-28: o autor não aprova o próprio PR e a main tem enforce_admins)."
+fix_ref:   "R8.5c no #47 (accept v3 sha 03e620dd…4472 + adendas 1–3), integrado em 537da60. Código de produção e testes como descritos em progress (R8.5c v3, rondas 8–8d)."
+evidence_ref: docs/evidence/td-029-fecho-2026-12-04.md
+required_test: r85c_s1_tabela_de_exits_falha_fechada_em_cada_adaptador
+negative_control: |
+  Controlo negativo do required_test (R8.5c, ~/lumyx-evidence/2026-11-28-td029/impl/5-8b/negctl.out), em cópias com
+  `cargo clean` + touch por variante e binários distintos (KB-015): S1e_portas (`unwrap_or(1) == 1`) e S1j_ifconfig
+  (`unwrap_or(1) != 1`) ficam vermelhos SÓ pela tabela de exits; S1a/S1b (portas e ifconfig) pela tabela de exits +
+  teste de sinal; todos por `panicked at`, 0 `error[E`; C0 e C0 reposto verdes. audit_gate sobre um fecho sintético
+  (ronda 8c rep. §5.2): rename/remoção do teste no código → exit 1 (stale); rename com sha e prova regenerados → exit 1.
+  Os fechos Linux do R8.5c (L1–L6) vermelhos em ubuntu-24.04 na medição #77. Evidência: evidence_ref §1–§4.
+limits_declared: |
+  Ver evidence_ref §5. (i) Classe (b), sabotagem deliberada (R6-Th, R6-Um): mitigação review_required, que com o fecho
+  continua viva no review_required do TD-040 (os mesmos 3 ficheiros + ADR-0005). (ii) TD-040 (K8–K11): o pré-voo pode
+  ser saltado filtrando a saída antes do preflight — aberto, High, verde em macOS e Linux. (iii) Ponto único: apagar a
+  tabela de exits reabre S1e/S1j no gate cargo; mitigação = este required_test + watched. (iv) Rádio sem nenhum dos 4
+  sinais: TD-DRAFT 2026-10-09. (v) Hardware: nenhum show arrancado num Linux real com WiFi ativo — NOT_MEASURED.
+  (vi) Fora do âmbito (era o pré-voo do daemon): o lumyx-hwcheck e o led-player abrem saída sem guarda — TD-041.
+review_required: "Mudanças a crates/led-hal/src/network_guard.rs exigem revisão do proprietário antes do merge (limite da classe (b), accept R8.5c v3 §4). Declarado, não imposto por ferramenta: sem CODEOWNERS (decisão do proprietário, 2026-11-28: o autor não aprova o próprio PR e a main tem enforce_admins). Desde o fecho (2026-12-04) é o review_required do TD-040 que o mantém."
 review_by: 2026-12-12
 ```
 
@@ -2541,5 +2560,38 @@ falsification_required: |
   por `panicked at`; o mesmo para G1L/G1F/G1M/G1A/G1I (ronda 8c) e para um filtro novo sobre qualquer campo da Config.
   Controlo negativo: uma saída de rede aberta sem a prova não compila.
 review_required: "Mudanças a crates/led-hal/src/network_guard.rs, crates/led-daemon-bin/src/run.rs, crates/led-daemon-bin/src/preflight.rs e ao ADR-0005 exigem revisão do proprietário antes do merge: o required_fix toca o led-hal (produção) e o ADR-0005, e o review_required do TD-029 cai quando o TD-029 fechar. Declarado, não imposto por ferramenta: sem CODEOWNERS (decisão do proprietário, 2026-11-28)."
+review_by: 2026-12-31
+```
+
+---
+
+## TD-041 — O `lumyx-hwcheck` e o `led-player` enviam frames ao rig sem guarda de WiFi (ADR-0005)
+
+```yaml
+td_id:     TD-041
+title:     "Dois binários abrem saída de show para o rig sem nenhuma guarda de rede: o lumyx-hwcheck (`OutputManager::open` em bin/lumyx-hwcheck.rs:318, 365, 409) e o led-player (`DdpOutput::bound` em main.rs:376, `ArtNetDevice::unicast` em main.rs:412). Com o WiFi ativo, enviam na mesma — o que o ADR-0005 proíbe para saída ao vivo"
+severity:  High
+status:    open
+origin:    "Recon do accept do TD-040 (2026-12-04, só leitura sobre 537da60, ~/lumyx-evidence/2026-12-04-td040/accept.md §3.1 A4/A5): grep sem `Guard`/`check_network` em crates/led-player/src e em bin/lumyx-hwcheck.rs. Registado por decisão do proprietário (2026-12-04, decisão A). O TD-029 fecha à mesma: o seu âmbito era o pré-voo do daemon."
+source_files: crates/led-daemon-bin/src/bin/lumyx-hwcheck.rs, crates/led-player/src/main.rs
+context: |
+  Por leitura, não executado. O daemon (led-daemon-bin, `run.rs`) consulta a WifiBlockGuard no pré-voo (TD-029); estes
+  dois binários não passam pelo pré-voo nem consultam guarda nenhuma:
+  - lumyx-hwcheck (GS4.5): mede alcance, latência e jitter contra hardware real; envia frames por `OutputManager::open`
+    + `send` (:318, :365, :409). A 1.ª luz (2026-07-20) mediu de propósito sobre WiFi — medir WiFi é um uso legítimo,
+    mas hoje não é explícito nem registado.
+  - led-player: saída de show DDP (:376) e Art-Net (:412) direto para o rig; usado nos burn-ins.
+  Não são o daemon, mas abrem a mesma classe de saída (pixels ao vivo).
+impact: |
+  Um show ou um burn-in pelo led-player, ou uma medição pelo hwcheck, corre sobre WiFi ativo sem aviso nem registo.
+  Não observado como defeito em palco; a regra do ADR-0005 não é executável nestes dois caminhos.
+required_fix: |
+  Guarda obrigatória nos dois binários antes de abrir a saída para alvos de rede. No hwcheck, medir sobre WiFi só com
+  uma flag explícita, que produz uma origem `Medicao` registada no relatório. Alinhar com a prova por tipo do TD-040
+  (`SaidaAutorizada`) depois de esta existir. Accept próprio, aprovado pelo proprietário; toca o ADR-0005.
+falsification_required: |
+  Com a guarda a reprovar (WiFi ativo ou sonda falhada): o player e o hwcheck não abrem socket para o alvo de rede
+  (contador de binds, não ausência de frames). O hwcheck com a flag mede e o relatório diz `Medicao`; sem a flag, recusa.
+  Controlo negativo: remover a chamada à guarda → vermelho.
 review_by: 2026-12-31
 ```

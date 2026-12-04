@@ -66,6 +66,65 @@ entrada, não estrutural; fica aqui. «estrutural, sem ADR» = não promovida no
 
 ---
 
+### 2026-12-04b — TD-041 aberto: o lumyx-hwcheck e o led-player enviam ao rig sem guarda (ADR-0005)
+
+**Done.**
+- TD-041 registado: `open`, High, área do ADR-0005.
+  - Origem: o recon do accept do TD-040, só leitura sobre 537da60.
+  - O `lumyx-hwcheck` (bin/lumyx-hwcheck.rs:318, 365, 409) envia frames ao rig sem nenhuma guarda de rede.
+  - O `led-player` (main.rs:376, 412) também.
+- TD-029: nos limites declarados entra o (vi), que aponta para o TD-041. O TD-029 fecha à mesma: o seu âmbito era o
+  pré-voo do daemon.
+- CLAUDE.md: 39 TD · 25 OK · 12 open.
+
+**Pending.**
+- TD-041 precisa de accept próprio. required_fix:
+  - guarda obrigatória nos dois binários;
+  - no hwcheck, medir sobre WiFi só com uma flag explícita (origem `Medicao`).
+- TD-040: accept v2 com as respostas do proprietário, em `~/lumyx-evidence/2026-12-04-td040/`. Nenhum código antes do
+  merge deste fecho.
+
+**Decisions.**
+- Decisão A do proprietário (2026-12-04): o TD-041 entra já, no mesmo ramo do fecho do TD-029, num commit novo.
+- O hwcheck e o player ficam fora da fatia do TD-040 (resposta Q7).
+
+---
+
+### 2026-12-04 — TD-029 fechado: CI da main 537da60 lida; evidência de fecho (N1, só documentação)
+
+**Done.**
+- O #47 está na main: merge 537da60 (pais be329e5 + 449fb63).
+- CI da main, run 47218852126, lida job a job no log: 9/9 success.
+  - windows 1144/0/10, ubuntu 1259/0/10, macOS 1263/0/10, 110 binários: iguais aos do #47 em 449fb63.
+  - debt gate 38 TD, exit 0; gate suite 36/36; hook 4/4; miri, loom e tsc verdes.
+- TD-029 `open` → `closed`. Evidência: `docs/evidence/td-029-fecho-2026-12-04.md`.
+  - required_test = `r85c_s1_tabela_de_exits_falha_fechada_em_cada_adaptador`, a tabela de exits.
+  - watched = network_guard.rs, run.rs e preflight.rs.
+- CLAUDE.md: 25 OK · 11 open.
+
+**Invariants verified.**
+- Os 3 watched são iguais em 449fb63 e em 537da60 (`git diff --stat` vazio).
+- A evidência cita, com sha256:
+  - a CI do #47 e a da main;
+  - a medição Linux (#77, 11/11);
+  - o verifier da ronda 7 e as rondas 8 a 8d do falsificador;
+  - o accept v3 e as adendas 1–3.
+- Os SHA256SUMS das 8 pastas citadas foram verificados: 0 falhas.
+
+**Pending.**
+- TD-040 (K8–K11), aberto, High. O accept está em rascunho.
+- Limites declarados no fecho (evidence_ref §5):
+  - a classe (b), coberta pelo review_required, agora o do TD-040;
+  - o ponto único;
+  - o rádio sem nenhum dos 4 sinais;
+  - nada medido em hardware.
+
+**Decisions.**
+- Nota de registo: o título do PR #47 ainda diz «R8.5b», mas o código integrado em 537da60 é o **R8.5c**
+  (accept v3 + adendas 1–3). O título não foi corrigido. Esta linha é a referência.
+
+---
+
 ### 2026-12-03 — TD-029: CIs do #47 e da medição Linux lidas; falso vermelho do Windows corrigido por classe (CRLF)
 
 **Done.**
