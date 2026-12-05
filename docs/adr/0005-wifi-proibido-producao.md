@@ -45,7 +45,7 @@ aviso.
 
 ## Emenda 1 (2026-12-04) — o enforcement passa para o **ponto de efeito**, por tipo (TD-040)
 
-**Estado:** proposta no ramo `fix/td-040-saida-autorizada`, para revisão do proprietário no PR (área protegida).
+**Estado:** aprovada pelo proprietário em 2026-12-05 (ramo `fix/td-040-saida-autorizada`; accept v4 adenda 1, `~/lumyx-evidence/2026-12-04-td040/accept-v4-adenda-1.md`, sha256 `2c7fc831…6c54`).
 Accept v2 do TD-040 (`~/lumyx-evidence/2026-12-04-td040/accept-v2.md`, sha256 `3667955a…e76c`) e plano
 (`plano.md`, sha256 `96e3d09d…c1ce`), aprovados pelo proprietário a 2026-12-04.
 
@@ -62,8 +62,12 @@ esvaziar o argumento do pré-voo (K8–K11) deixava o show armar e tocar sobre W
      origem `Override` (registada no journal); **WiFi ativo nunca emite**;
    - `SaidaAutorizada::so_loopback(alvos)` — função pura, sse todos os alvos são loopback (origem `SoLoopback`).
 2. **O ponto de efeito é `OutputManager::open`** (led-daemon-bin), o único sítio que constrói as saídas DDP/Art-Net/
-   sACN: um alvo que a prova não cobre é recusado **antes de qualquer socket**. Um teste estrutural confina os
-   construtores de saída a esse sítio. O led-protocols não passa a depender do led-hal (o DAG não muda).
+   sACN: um alvo que a prova não cobre é recusado **antes de qualquer socket**. A limitação dos construtores de saída
+   a esse sítio é feita pelo **compilador**, e não por um teste estrutural: os lints do clippy (`disallowed-types` e
+   `disallowed-methods` nos `clippy.toml` do led-daemon-bin e do led-protocols) e os `#[expect]` desses lints,
+   contados por um gate (accept v4 do TD-040). O ponto autorizado `output.rs:776` (`OutputManager::open`) exige
+   **revisão do proprietário** antes do merge: um envio a mais dentro dele fica dentro do ponto de confiança. O
+   led-protocols não passa a depender do led-hal (o DAG não muda).
 3. O caminho do pré-voo recebe a `WifiBlockGuard` **concreta**: uma guarda permissiva não compila nesse caminho
    (`PermissiveGuard` fica para o `Hal::new` e para simulador/testes, fora do daemon).
 4. **D1 alterada** (decisão do proprietário, Q4): uma plataforma **sem sonda** com alvos de rede deixa de prosseguir

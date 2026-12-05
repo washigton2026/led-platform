@@ -273,3 +273,28 @@ rule: |
 first_seen:   2026-11-26
 status:       permanent
 ```
+
+## KB-016 — Uma entrada inválida num clippy.toml de segurança é ignorada: a proibição não existe e o clippy passa
+
+```yaml
+id: KB-016
+title: O clippy ignora uma entrada do clippy.toml que não resolve — exit 0, sem aviso; a lista proibida fica mais curta sem ninguém saber
+symptom: |
+  Um `disallowed-types`/`disallowed-methods` com um caminho errado (tipo renomeado, fn não re-exportada na raiz,
+  erro de escrita) não proíbe nada, e `cargo clippy -- -D warnings` sai com 0.
+occurrences: |
+  1) 2026-12-05, TD-040 F8 (accept v4). Sonda isolada, clippy 0.1.96: `prot::Nope::abrir` → exit 0 e nenhum aviso
+     (~/lumyx-evidence/2026-12-04-td040/F8/sonda/out-caminho-invalido.log).
+  2) No led-daemon-bin, `led_protocols::poll_conflicts` (a fn só existe em `led_protocols::artnet::`) deu um
+     `warning: … does not refer to a reachable function`. É só aviso: não reprova com -D warnings.
+root_cause: |
+  O clippy resolve os caminhos da configuração sem falhar quando não encontra o item. Conforme a forma do caminho,
+  avisa ou cala-se, e em nenhum caso o aviso conta para o `-D warnings`.
+rule: |
+  Cada entrada de um clippy.toml de segurança precisa de um controlo negativo que prove que dispara (N-cobertura):
+  uma sentinela, numa cópia, usa cada entrada uma vez, e cada caminho tem de aparecer num
+  `error: use of a disallowed …`. O `allow-invalid = true` só se usa em caminhos de crates de que o crate não depende,
+  e um gate verifica isso (TD-040: output::tests::os_lints_de_saida_so_cedem_nos_pontos_autorizados).
+first_seen:   2026-12-05
+status:       permanent
+```

@@ -66,6 +66,30 @@ entrada, não estrutural; fica aqui. «estrutural, sem ADR» = não promovida no
 
 ---
 
+### 2026-12-05 — TD-040 F9: P5 residual, exceção «só loopback», ADR-0005 Emenda 1 aprovada; TD-044 wontfix; KB-016
+
+**Done.**
+- Decisões do proprietário (2026-12-05) → accept v4 adenda 1 (sha 2c7fc831…6c54):
+  - o P5 (um envio a mais dentro do `OutputManager::open`) é residual declarado: fica dentro do ponto de confiança, e
+    output.rs:776 passa a review_required;
+  - os 5 `expect` do led-daemon-bin estão aprovados.
+- Commit de testes:
+  - o required_test do TD-040 passa a só loopback;
+  - os testes de parsing do main.rs passam a 127.0.0.1;
+  - o gate `so_o_sonda_de_rede_usa_test_net_1` fixa que só o `tests/sonda_de_rede.rs` (a exceção declarada) usa
+    TEST-NET-1;
+  - controlo negativo: NX1 e NX2 vermelhos, C0 verde.
+- ADR-0005 Emenda 1 aprovada. Ponto 2: a limitação é feita pelo compilador (lints do clippy + `expect` contados),
+  e output.rs:776 exige revisão do proprietário.
+- TD-044 (wontfix, Low): o net_time e o prometheus do led-hal (accept-v2 §3.3).
+- KB-016: o clippy ignora em silêncio uma entrada inválida do clippy.toml; por isso cada entrada precisa de N-cobertura.
+- As linhas desatualizadas do TD-041 e do TD-043 foram corrigidas.
+
+**Pending.**
+- Push pelo proprietário e CI do PR lida job a job.
+- TD-DRAFT do sACN multicast (na evidência).
+- TD Low do npm audit do console-web (depois).
+
 ### 2026-12-05 — TD-040 F8: a fronteira fecha por arquitetura (lints do clippy); TD-043 aberto
 
 **Done.**
