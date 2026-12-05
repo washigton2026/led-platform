@@ -1696,32 +1696,33 @@ mod tests {
     }
 
     /// **TD-040 — o required_test do fecho (Q9): a saída só abre os alvos que a prova cobre.**
-    /// Prova {vazia, subconjunto, igual, superconjunto, disjunta} × saída {1 alvo, 2 alvos, mista loopback+rede} ×
-    /// protocolo {ddp, artnet, sacn}. O esperado está escrito à mão por tipo de prova: só «igual» e «superconjunto»
-    /// abrem. Uma recusa é `PermissionDenied` antes de qualquer socket e nomeia o alvo; nada chega aos recetores. Uma
-    /// abertura põe bytes no fio do recetor em loopback.
+    /// Prova {vazia, subconjunto, igual, superconjunto, disjunta} × saída {1 alvo, 2 alvos, 3 alvos} × protocolo
+    /// {ddp, artnet, sacn}. O esperado está escrito à mão por tipo de prova: só «igual» e «superconjunto» abrem. Uma
+    /// recusa é `PermissionDenied` antes de qualquer socket e nomeia o alvo; nada chega aos recetores. Uma abertura
+    /// põe bytes no fio do recetor em loopback. Só loopback, com recetores locais (regra do proprietário, 2026-12-05;
+    /// accept v4 adenda 1 §2).
     #[test]
     fn a_saida_so_abre_os_alvos_que_a_prova_cobre() {
         use std::sync::Arc;
         // A prova para alvos de rede vem da guarda (sonda injetada a medir «sem WiFi»): só o led-hal a emite.
         let guarda = led_hal::WifiBlockGuard::com_comandos(Arc::new(|| Ok(String::new())), Arc::new(|_: &str| None));
         let emitir = |alvos: &[SocketAddr]| guarda.autorizar(alvos).em_partes().1.expect("a guarda injetada mede sem WiFi");
-        let rede: SocketAddr = "192.0.2.10:4048".parse().unwrap(); // TEST-NET-1 (RFC 5737): nunca é um rig
         // (tipo de prova, abre?) — escrito à mão
         let tipos: [(&str, bool); 5] =
             [("vazia", false), ("subconjunto", false), ("igual", true), ("superconjunto", true), ("disjunta", false)];
         let mut casos = 0;
         for proto in ["ddp", "artnet", "sacn"] {
-            for saida in ["1 alvo", "2 alvos", "mista"] {
+            for saida in ["1 alvo", "2 alvos", "3 alvos"] {
                 for (tipo, abre) in tipos {
                     let (r1, a1) = recetor();
                     let (_r2, a2) = recetor();
-                    let (_r3, fora) = recetor();
+                    let (_r3, a3) = recetor();
+                    let (_r4, fora) = recetor();
                     r1.set_read_timeout(Some(std::time::Duration::from_millis(if abre { 2000 } else { 100 }))).unwrap();
                     let alvos: Vec<SocketAddr> = match saida {
                         "1 alvo" => vec![a1],
                         "2 alvos" => vec![a1, a2],
-                        _ => vec![a1, rede],
+                        _ => vec![a1, a2, a3],
                     };
                     let cobertos: Vec<SocketAddr> = match tipo {
                         "vazia" => vec![],
@@ -2418,5 +2419,55 @@ mod tests {
             let mutado = daemon.replace(de, para);
             assert!(std::panic::catch_unwind(|| verificar_clippy_toml(&mutado, &prot, &exigida)).is_err(), "clippy.toml mutado não visto: {de}");
         }
+    }
+
+    // ── TD-040, accept v4 adenda 1 §2: a exceção à regra «só loopback» é só o sonda_de_rede.rs ─────────────
+    //
+    // Testemunhas e testes só enviam para loopback, com um recetor local (proprietário, 2026-12-05). A exceção
+    // declarada é o sonda_de_rede.rs, cujos testes têm de consultar a guarda (com alvos em loopback a prova sai como
+    // `SoLoopback`, sem consulta) e usam TEST-NET-1 (RFC 5737). O gate deteta o LITERAL, não o envio: outras gamas
+    // não são cobertas. O prefixo monta-se com `concat!` para este fonte não se contar a si próprio.
+
+    const TEST_NET_1: &str = concat!("192.0.2", ".");
+    const EXCECAO_SO_LOOPBACK: [&str; 1] = ["crates/led-daemon-bin/tests/sonda_de_rede.rs"];
+
+    /// Os fontes `.rs` do workspace (fora de target/, .git/ e node_modules/) que contêm um endereço TEST-NET-1.
+    fn com_test_net_1(ficheiros: &[(String, String)]) -> BTreeSet<String> {
+        ficheiros.iter().filter(|(_, t)| t.contains(TEST_NET_1)).map(|(n, _)| n.clone()).collect()
+    }
+
+    fn verificar_excecao(ficheiros: &[(String, String)]) {
+        let vistos = com_test_net_1(ficheiros);
+        let esperado: BTreeSet<String> = EXCECAO_SO_LOOPBACK.iter().map(|s| s.to_string()).collect();
+        assert_eq!(vistos, esperado, "TEST-NET-1 fora da exceção declarada à regra «só loopback»");
+    }
+
+    #[test]
+    fn so_o_sonda_de_rede_usa_test_net_1() {
+        fn andar(raiz: &std::path::Path, d: &std::path::Path, out: &mut Vec<(String, String)>) {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                let nome = p.file_name().unwrap().to_string_lossy().to_string();
+                if p.is_dir() {
+                    if !["target", ".git", "node_modules"].contains(&nome.as_str()) { andar(raiz, &p, out) }
+                } else if nome.ends_with(".rs") {
+                    let rel = p.strip_prefix(raiz).unwrap().to_string_lossy().replace('\\', "/");
+                    out.push((rel, std::fs::read_to_string(&p).unwrap()));
+                }
+            }
+        }
+        let raiz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut fontes = Vec::new();
+        andar(&raiz, &raiz, &mut fontes);
+        assert!(fontes.len() >= 200, "premissa: leu o workspace ({})", fontes.len());
+        assert!(fontes.iter().any(|(n, _)| n == EXCECAO_SO_LOOPBACK[0]), "premissa: viu o {}", EXCECAO_SO_LOOPBACK[0]);
+        verificar_excecao(&fontes);
+
+        // controlo negativo (KB-012): um 2.º ficheiro com TEST-NET-1, ou a exceção sem ele, reprova
+        let mut mais = fontes.clone();
+        mais.push(("crates/led-daemon-bin/tests/e2e_output.rs".into(), format!("const A: &str = \"{TEST_NET_1}10:4048\";")));
+        assert!(std::panic::catch_unwind(|| verificar_excecao(&mais)).is_err(), "um 2.º ficheiro com TEST-NET-1 não visto");
+        let sem: Vec<(String, String)> = fontes.iter().filter(|(n, _)| n != EXCECAO_SO_LOOPBACK[0]).cloned().collect();
+        assert!(std::panic::catch_unwind(|| verificar_excecao(&sem)).is_err(), "a exceção sem TEST-NET-1 não vista");
     }
 }

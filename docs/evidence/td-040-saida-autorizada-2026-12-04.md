@@ -2,7 +2,7 @@
 git-hash: 504d1db
 watched: crates/led-hal/src/network_guard.rs sha256:8545f8c75df956606d9d389f99943ad8832fd01e7b609fc7592340de48b2df92
 watched: crates/led-hal/src/saida_autorizada.rs sha256:bf7fb41069a4f36c4fa2293a55e76378a0c4b5c5f4bdd68d6e1c0952ae488c6f
-watched: crates/led-daemon-bin/src/output.rs sha256:171dd6ce3dc7ae373109eeb0b701b05f4785d7a65f29c8a6e910ca474333940c
+watched: crates/led-daemon-bin/src/output.rs sha256:accbe69d8c6c119841f2907e36846f6a677e31c1710eb343681a294a3881cf9e
 watched: crates/led-daemon-bin/src/stage.rs sha256:e94a80c1a0af677c744193815f5388e59c810b37b35bbb84c87da36903f2e498
 watched: crates/led-daemon-bin/src/run.rs sha256:03f3ee700169ba9c7c728d2b78b48517b883b4d6effdabfc09286051c86664ec
 watched: crates/led-daemon-bin/src/preflight.rs sha256:19e3ed6cff3ccf5adffda04b50db6eb4e0e10207c12912397ae1bdca3d5bb166
@@ -149,4 +149,27 @@ test result: ok. 119 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fi
 #     - código gerado fora do crate (proc-macros de terceiros);
 #     - um CLIPPY_CONF_DIR ou RUSTFLAGS externos (classe (b));
 #     - Linux e Windows reais (só o clippy cruzado); a CI vem depois do push.
+
+## 8. F9 — P5 residual, exceção «só loopback», ADR-0005 Emenda 1 aprovada (accept v4 adenda 1, sha256 2c7fc831…6c54)
+#   Porquê: o ledger-keeper da F8 viu que o P5 da F7 (um envio a mais DENTRO do `OutputManager::open`) não estava
+#   registado. O F9/STOP.md (sha256 8870259c…7127) mostrou dois factos:
+#     - o P5 exato só se ativa por `--espelho`, por isso nenhum teste o pode pôr vermelho;
+#     - o sonda_de_rede.rs perde o que testa se passar a loopback.
+#   Decisões do proprietário (2026-12-05):
+#     - o P5 é residual, dentro do ponto de confiança; output.rs:776 passa a review_required;
+#     - a regra «só loopback» tem UMA exceção declarada, o sonda_de_rede.rs (TEST-NET-1);
+#     - os 5 `expect` do daemon estão aprovados;
+#     - a Emenda 1 está aprovada.
+#   O quê (só testes): o required_test passa a só loopback (o caso «mista» → «3 alvos»); os testes de parsing do
+#   main.rs passam a 127.0.0.1; o gate `so_o_sonda_de_rede_usa_test_net_1` exige que os fontes .rs do workspace com
+#   um endereço TEST-NET-1 sejam EXATAMENTE {tests/sonda_de_rede.rs}. O gate deteta o literal, não o envio.
+#   Controlo negativo (~/lumyx-evidence/2026-12-04-td040/F9/neg; cópia git archive b1bfaec + f9-testes.diff, sha256
+#   a5c1d129…178a; 4 binários com sha distinto):
+#     - NX1: TEST-NET-1 num 2.º ficheiro → panicked;
+#     - NX2: o main.rs de volta a 192.0.2.10 → panicked;
+#     - C0 antes e depois: verdes.
+#   Não prova:
+#     - o P5 exato (residual, por decisão do proprietário);
+#     - envios para outras gamas não-loopback (sACN multicast → TD-DRAFT);
+#     - Linux e Windows reais (só a CI depois do push).
 

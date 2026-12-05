@@ -11,6 +11,10 @@
 //! e uma presença que responde. Sem isso, provar «a sonda falhou» exigiria partir o `/sys` ou
 //! o `networksetup` da máquina do teste. O alvo é 192.0.2.10 (TEST-NET-1, RFC 5737): não é
 //! loopback, por isso a guarda é mesmo consultada, e nunca pertence a um rig real.
+//!
+//! **Exceção declarada à regra «só loopback»** (proprietário, 2026-12-05; TD-040 accept v4 adenda 1 §2): é o ÚNICO
+//! fonte do workspace com TEST-NET-1. Com alvos em loopback a prova sai como `SoLoopback` sem consultar a guarda, e é a
+//! consulta que estes testes provam. O gate `output::tests::so_o_sonda_de_rede_usa_test_net_1` fixa que é só este.
 #![cfg(unix)]
 
 use led_core::PixelColor;
