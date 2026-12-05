@@ -27,6 +27,7 @@
 //! single-homed host — every CI runner, most rigs — has exactly one answer and the routing
 //! table already knows it.
 
+#[expect(clippy::disallowed_types, reason = "TD-040: o bind de envio do crate")]
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 
 /// Open a sending UDP socket, bound to `bind` when the caller declared one.
@@ -39,6 +40,7 @@ use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 /// A bind that fails (address not on this host, port already taken) is an **error**, never a
 /// silent fall back to the wildcard — falling back would send the show down a cable the
 /// operator did not choose and report success.
+#[expect(clippy::disallowed_types, clippy::disallowed_methods, reason = "TD-040: a primitiva bind_sender: o único bind de envio do crate")]
 pub fn bind_sender(bind: Option<SocketAddr>) -> std::io::Result<UdpSocket> {
     match bind {
         Some(local) => UdpSocket::bind(local),

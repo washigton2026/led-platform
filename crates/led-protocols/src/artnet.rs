@@ -6,6 +6,7 @@
 //! interoperate for discovery/conflict purposes. Note Art-Net stores the OpCode
 //! **little-endian** (unlike sACN's big-endian wire fields).
 
+#[expect(clippy::disallowed_types, reason = "TD-040: o socket do ArtPoll e do ArtNetDevice")]
 use std::net::{Ipv4Addr, UdpSocket};
 use std::time::{Duration, Instant};
 
@@ -137,6 +138,7 @@ pub fn find_conflicts(my_universes: &[u16], replies: &[ArtPollReply]) -> Vec<Con
 /// Broadcast an `ArtPoll`, collect replies for `timeout`, and report conflicts on
 /// `my_universes`. (Plumbing — exercised against real/fake nodes; the build/parse/conflict
 /// pieces are unit-tested.)
+#[expect(clippy::disallowed_types, clippy::disallowed_methods, reason = "TD-040: ArtPoll de deteção de conflitos (accept-v2 §3.3)")]
 pub fn poll_conflicts(my_universes: &[u16], timeout: Duration) -> std::io::Result<Vec<ConflictReport>> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, ARTNET_PORT))?;
     socket.set_broadcast(true)?;
@@ -206,6 +208,7 @@ pub fn presence(expected: &[Ipv4Addr], replies: &[ArtPollReply]) -> DiscoveryRes
 /// Broadcast an `ArtPoll`, collect replies for `timeout`, and report which of
 /// `expected` answered. Wire plumbing mirrors [`poll_conflicts`]; the presence
 /// partition is unit-tested via [`presence`].
+#[expect(clippy::disallowed_types, clippy::disallowed_methods, reason = "TD-040: ArtPoll de descoberta (accept-v2 §3.3)")]
 pub fn discover_controllers(
     expected: &[Ipv4Addr],
     timeout: Duration,
@@ -312,6 +315,7 @@ struct ArtNetState {
 }
 
 /// Art-Net output [`DeviceDriver`]: one unicast `ArtDmx` per universe per frame.
+#[expect(clippy::disallowed_types, reason = "TD-040: a primitiva ArtNetDevice guarda o seu socket")]
 pub struct ArtNetDevice {
     id: DeviceId,
     socket: UdpSocket,
@@ -361,6 +365,7 @@ impl DeviceDriver for ArtNetDevice {
         self.id
     }
 
+    #[expect(clippy::disallowed_methods, reason = "TD-040: o envio da primitiva ArtNetDevice")]
     fn send_physical(&self, universes: &[UniverseData]) -> Result<(), OutputError> {
         let mut st = self.state.lock().unwrap();
         let st = &mut *st;

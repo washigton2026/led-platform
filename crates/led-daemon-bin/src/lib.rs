@@ -22,6 +22,10 @@
 //! o `shutdown` por IPC é entrega do GS3. Ctrl-C termina o processo, mas **abruptamente**:
 //! sem a linha final de estado nem o *flush* do journal.
 
+// TD-040 (accept v4): os sockets só abrem nos pontos autorizados; o gate conta cada `expect`.
+#![deny(clippy::disallowed_types, clippy::disallowed_methods)]
+#![cfg_attr(test, allow(clippy::disallowed_types, clippy::disallowed_methods))]
+
 pub mod json;
 pub mod hwcheck;
 pub mod limits;

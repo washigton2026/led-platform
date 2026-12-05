@@ -11,6 +11,8 @@
 //! agregado daria `frames=2, errors=1` nos três e reprova.
 
 #![cfg(unix)]
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 
 use led_daemon_bin::json::{parse, Json};
 use led_daemon_bin::output::Alvo;

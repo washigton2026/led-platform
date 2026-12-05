@@ -90,7 +90,7 @@ CI: **9 checks obrigatórios** na main (lidos pela API em 2026-11-28): `test (ub
   7 testes + passo audio-core 5/5). `led-pixel-engine` tem 0 em produção.
 - `test (windows-2025)`: bloqueante desde o D11 (ADR-0013 sem emenda: o Windows não orienta a arquitetura); não cobre
   os testes `#[cfg(unix)]`.
-- Governance: `scripts/audit_gate.py` (KB-012) — 40 TD · 26 OK · 12 open · 2 wontfix (TD-040 em pending-verification desde 2026-12-04; TD-042 aberto a 2026-12-05); `test_audit_gate.py` 36/36
+- Governance: `scripts/audit_gate.py` (KB-012) — 41 TD · 26 OK · 13 open · 2 wontfix (TD-040 em pending-verification desde 2026-12-04; TD-042 e TD-043 abertos a 2026-12-05); `test_audit_gate.py` 36/36
   (`N_GATE`), hook 4/4. Regras do gate: docstring de `scripts/audit_gate.py`. A CI **não** corre o e2e.
 - O que cada job exige, os canários e o histórico: [ROADMAP I.3](./docs/ROADMAP.md), instantâneo de 2026-11-28.
 

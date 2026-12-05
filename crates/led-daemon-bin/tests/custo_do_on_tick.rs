@@ -24,6 +24,8 @@
 //! O `thread_local` é de inicialização **`const`** de propósito: um `lazy` alocaria dentro do
 //! próprio alocador e entraria em recursão.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use led_core::PixelColor;
 use led_daemon::State;
 use led_daemon_bin::{profile_by_name, Stage, StageTick};

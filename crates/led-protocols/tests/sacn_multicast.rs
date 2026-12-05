@@ -3,6 +3,8 @@
 //! the OS/network (IGMP); if the environment blocks loopback multicast this is skipped, but
 //! the per-universe group ADDRESSING is gated deterministically by the unit test in device.rs.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use std::net::{Ipv4Addr, UdpSocket};
 use std::time::Duration;
 

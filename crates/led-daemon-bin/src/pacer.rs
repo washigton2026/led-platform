@@ -8,6 +8,9 @@
 //! passa a ser uma **asserção determinística**: o pacer de teste conta as esperas e avança um
 //! relógio virtual. Nenhum teste deste crate dorme.
 
+// TD-040 (accept v4): sem ponto autorizado neste módulo — nenhum socket.
+#![cfg_attr(not(test), forbid(clippy::disallowed_types, clippy::disallowed_methods))]
+
 /// Fonte de tempo e de espera do laço principal.
 pub trait Pacer {
     /// Milissegundos desde o arranque do daemon. **Monotónico.**

@@ -2524,7 +2524,7 @@ title:     "O pré-voo do daemon pode ser saltado por uma regressão no run.rs s
 severity:  High
 status:    pending-verification
 origin:    "Falsificador R8.5c v3, ronda 8d sobre abe35b8 (2026-11-29, ~/lumyx-evidence/2026-11-28-td029/r8d/FALSIFIER.md, sha256 6450d2d4…c343): FALSE_GREEN, 4 DENTRO da classe (a). Declarado como dívida pelo proprietário (decisão A, accept v3 adenda 3, sha256 46e17512…598e): o ciclo de mutações do TD-029 para e o R8.5c entra no #47 com estes 4 abertos. Área do ADR-0005."
-source_files: crates/led-hal/src/network_guard.rs, crates/led-hal/src/saida_autorizada.rs, crates/led-daemon-bin/src/output.rs, crates/led-daemon-bin/src/stage.rs, crates/led-daemon-bin/src/run.rs, crates/led-daemon-bin/src/preflight.rs
+source_files: crates/led-hal/src/network_guard.rs, crates/led-hal/src/saida_autorizada.rs, crates/led-daemon-bin/src/output.rs, crates/led-daemon-bin/src/stage.rs, crates/led-daemon-bin/src/run.rs, crates/led-daemon-bin/src/preflight.rs, crates/led-daemon-bin/clippy.toml, crates/led-protocols/clippy.toml
 context: |
   O código atual está certo: no abe35b8, o binário real com o en0 ativo recusa (`network_refused`) em todos os
   cenários abaixo. O que falta é força dos testes: estas mutações do run.rs passam o gate inteiro (1262/0/10, clippy 0
@@ -2559,7 +2559,7 @@ falsification_required: |
   K8–K11 nas formas exatas da ronda 8d (r8d/runs/K8…K11/mutacao.diff) deixam de compilar (`error[E`) ou ficam vermelhos
   por `panicked at`; o mesmo para G1L/G1F/G1M/G1A/G1I (ronda 8c) e para um filtro novo sobre qualquer campo da Config.
   Controlo negativo: uma saída de rede aberta sem a prova não compila.
-fix_ref:   "Ramo fix/td-040-saida-autorizada (base 8016111), accept v2 sha 3667955a…e76c + plano sha 96e3d09d…c1ce, aprovados pelo proprietário a 2026-12-04 (P1–P6). F1 fd700da: led-hal emite a SaidaAutorizada (campos privados; autorizar/autorizar_com_override com um só check; so_loopback pura; WifiActive nunca emite; ProbeUnavailable só com o override), sonda injetável (com_sysfs/com_comandos/nao_suportada, proibidas em produção por estrutural do workspace), AssumeNoWifi movido para o led-hal. F2 f32f032: &WifiBlockGuard concreto no pré-voo e no run.rs (FM1/G1* → E0308); os estruturais G1 da adenda 2 substituídos por «zero PermissiveGuard / dyn NetworkGuard / impl NetworkGuard na produção do led-daemon-bin» (P2). F3 504d1db: OutputManager::open(cfg, &prova) recusa um alvo não coberto antes de qualquer socket; Stage::preparar + Preparado::abrir; preparar → pré-voo → abrir nos 3 caminhos; network_ok = há prova (P5); D1 alterada (Q4); hwcheck opção (a) (P3). ADR-0005 Emenda 1 (F4, para revisão). F6 (accept v3 sha cf998c2b…a14f, decisões do proprietário de 2026-12-05 sobre o F5/STOP.md): o falsificador F5.2 achou o P2 (blackout com DdpBackend fora do open, gate verde) DENTRO da classe (a); o estrutural Q5 deixa de usar uma lista escrita à mão e DERIVA as primitivas (ponto fixo sobre o fonte de produção do led-protocols e do led-player, semente = tipos de socket), lê o interior das macros (P1) e tem um piso anti-vácuo; a descoberta ArtPoll do pré-voo é exceção nomeada (accept-v2 §3.3)."
+fix_ref:   "Ramo fix/td-040-saida-autorizada (base 8016111), accept v2 sha 3667955a…e76c + plano sha 96e3d09d…c1ce, aprovados pelo proprietário a 2026-12-04 (P1–P6). F1 fd700da: led-hal emite a SaidaAutorizada (campos privados; autorizar/autorizar_com_override com um só check; so_loopback pura; WifiActive nunca emite; ProbeUnavailable só com o override), sonda injetável (com_sysfs/com_comandos/nao_suportada, proibidas em produção por estrutural do workspace), AssumeNoWifi movido para o led-hal. F2 f32f032: &WifiBlockGuard concreto no pré-voo e no run.rs (FM1/G1* → E0308); os estruturais G1 da adenda 2 substituídos por «zero PermissiveGuard / dyn NetworkGuard / impl NetworkGuard na produção do led-daemon-bin» (P2). F3 504d1db: OutputManager::open(cfg, &prova) recusa um alvo não coberto antes de qualquer socket; Stage::preparar + Preparado::abrir; preparar → pré-voo → abrir nos 3 caminhos; network_ok = há prova (P5); D1 alterada (Q4); hwcheck opção (a) (P3). ADR-0005 Emenda 1 (F4, para revisão). F6 (accept v3 sha cf998c2b…a14f, decisões do proprietário de 2026-12-05 sobre o F5/STOP.md): o falsificador F5.2 achou o P2 (blackout com DdpBackend fora do open, gate verde) DENTRO da classe (a); o estrutural Q5 deixa de usar uma lista escrita à mão e DERIVA as primitivas (ponto fixo sobre o fonte de produção do led-protocols e do led-player, semente = tipos de socket), lê o interior das macros (P1) e tem um piso anti-vácuo; a descoberta ArtPoll do pré-voo é exceção nomeada (accept-v2 §3.3). F8 (accept v4 sha 8ae9e3be…57c3, decisões do proprietário de 2026-12-05 sobre o F7/STOP.md 6596659a…e534): a ronda final do falsificador (F7) achou o P2b (UdpSocket::bind dentro de thread_local!{}, invisível ao syn) DENTRO da classe (a); a classe fecha por ARQUITETURA: clippy.toml no led-daemon-bin (sockets do std/tokio/socket2, as primitivas do led-protocols por tipo e por todas as fns associadas sem self, o DdpOutput) e no led-protocols (sockets do std e do tokio, 26 expect por item); deny nas raízes, forbid nos módulos e bins sem ponto autorizado; pontos autorizados: OutputManager::open, ArtPollPresence::probe e, no lumyx-hwcheck (TD-041), medir_artpoll e ler_json_info; o gate os_lints_de_saida_so_cedem_nos_pontos_autorizados fixa o censo exato dos atributos de lint (71), proíbe build.rs/include!/#[path]/[lints] e exige que o clippy.toml contenha toda a API derivada pelo estrutural syn, que fica secundário. §7 da accept-v2 corrigida: «nenhum socket sem prova»; K8r/K10r/K11r FORA → TD-043."
 evidence_ref: docs/evidence/td-040-saida-autorizada-2026-12-04.md
 required_test: a_saida_so_abre_os_alvos_que_a_prova_cobre
 negative_control: |
@@ -2574,12 +2574,17 @@ negative_control: |
   OutputConfig::apagar_o_rig + use ProtocolBackend); N2 primitiva nova fictícia no led-protocols (NovaSaida) usada no
   run.rs → panicked, sem tocar no teste; N3 a P1 (construtor dentro de vec![…]) → panicked; N4 semente vazia → piso
   vermelho. C0 antes e depois verde.
+  F8 (fronteira por arquitetura, accept v4 §3; ~/lumyx-evidence/2026-12-04-td040/F8/neg, cópia git archive 4e028cb +
+  f8.diff sha 255a6f1e…6282, target por variante; oráculo = exit 101 + `error: use of a disallowed …` numa linha da
+  mutação, 0 error[E): as formas exatas do falsificador P2, P2a, P2b (dentro de thread_local!), P2c, P2d2, P2e2 e P2f
+  → vermelhas no clippy -D warnings; P2b vermelho também com --target x86_64-pc-windows-gnu; N-cobertura (cada
+  entrada do clippy.toml usada uma vez) 41/41 no daemon e 15/15 no led-protocols; N-gate (allow a mais,
+  allow(clippy::style), entrada apagada do clippy.toml) → panicked no gate; C0 antes/depois e W-C0 verdes.
 pending_gate: |
-  1. F5 (plano), feito sobre 2c3e5b6: verifier PASS; falsificador FALSE_GREEN (P2, DENTRO da classe (a)) → STOP
-     (~/lumyx-evidence/2026-12-04-td040/F5/STOP.md, sha256 ed41fd5b…2b35). Corrigido no F6 (accept v3).
-     A seguir: UMA ronda final do falsificador (exceção autorizada a 2026-12-05) sobre o commit F6, com a classe do P2 e
-     K8–K11, FM1, G1*, C1, C2, P1 e P3 reexpressos; DENTRO da classe (a) → STOP sem corrigir. Testemunhas e testes só
-     enviam para loopback com recetor local (regra do proprietário, 2026-12-05). Depois lumyx-ledger-keeper.
+  1. F5 → STOP (P2) → F6 (accept v3); F7 ronda final → FALSE_GREEN (P2b, DENTRO da classe (a)) → STOP
+     (~/lumyx-evidence/2026-12-04-td040/F7/STOP.md, sha256 6596659a…e534). Corrigido no F8 (accept v4): a fronteira
+     passa a ser arquitetural (lints do clippy). Por decisão do proprietário, SEM nova ronda do falsificador: a prova
+     é o conjunto fixo de controlos negativos do F8 (todos vermelhos, C0 verde). Depois: lumyx-ledger-keeper.
   2. CI do PR lida job a job (ubuntu-24.04, macos-26, windows-2025 incluídos): o required_test «... ok» e a contagem.
   3. Merge pelo proprietário e CI da main lida job a job. Só então closed, com a evidência de CI na região de prova.
 review_required: "Mudanças a crates/led-hal/src/network_guard.rs, crates/led-daemon-bin/src/run.rs, crates/led-daemon-bin/src/preflight.rs e ao ADR-0005 exigem revisão do proprietário antes do merge: o required_fix toca o led-hal (produção) e o ADR-0005, e o review_required do TD-029 cai quando o TD-029 fechar. Declarado, não imposto por ferramenta: sem CODEOWNERS (decisão do proprietário, 2026-11-28)."
@@ -2652,5 +2657,36 @@ required_fix: |
 falsification_required: |
   Com o palco aberto e a sonda a passar a WiFi ativo, um load recusado deixa 0 quadros no recetor depois da recusa
   (recetor loopback, não a ausência de output_open). Controlo negativo: retirar o fecho/reavaliação → o teste fica vermelho.
+review_by: 2026-12-31
+```
+
+---
+
+## TD-043 — Nenhum teste observa o fio depois de um `load` por IPC: uma regressão que arma e toca sem saída passa o gate (K8r/K10r/K11r)
+
+```yaml
+td_id:     TD-043
+title:     "Nenhum teste faz um load por IPC com uma saída em loopback e observa os frames: um filtro no argumento do pré-voo do apply_ipc (K8r, K10r, K11r da ronda final F7 do TD-040) faz o load armar e tocar SEM saída, com o gate inteiro verde"
+severity:  Medium
+status:    open
+origin:    "Falsificador F7 (ronda final) do TD-040 sobre 4e028cb (2026-12-05, ~/lumyx-evidence/2026-12-04-td040/F7/falsifier/FALSIFIER.md, sha256 6c6591ea…afdd): K8r, K10r e K11r verdes. Classificados FORA da fronteira do TD-040 («nenhum socket sem prova») pelo proprietário (decisão 3 sobre o F7/STOP.md 6596659a…e534) e registados como dívida de teste (accept v4 §4, sha256 8ae9e3be…57c3)."
+source_files: crates/led-daemon-bin/src/run.rs, crates/led-daemon-bin/tests/e2e_output.rs, crates/led-daemon-bin/tests/sonda_de_rede.rs
+context: |
+  Com o TD-040, sem prova não há palco (preflight.rs:443, run.rs:459). Os K8–K11 da ronda 8d deixaram de poder abrir
+  um socket sem prova. Mas as formas K8r, K10r e K11r (o mesmo filtro, agora sobre o argumento do pré-voo do load
+  por IPC) continuam verdes: o pré-voo fica sem saída, não emite prova, e o load arma e toca sem palco. Não há tráfego
+  de rede, mas o operador vê «a tocar» sem nenhum frame a sair [VERIFICADO por leitura pelo falsificador F7; o gate
+  verde está na evidência F7/falsifier/K8r…, K10r…, K11r…]. Nenhum teste faz um load por IPC com uma saída em loopback
+  e conta os frames no recetor.
+impact: |
+  Uma regressão funcional silenciosa: um show «a tocar» sem saída, com a CI verde. Não viola o ADR-0005 (não há
+  socket); viola a expectativa do operador e do read-model.
+required_fix: |
+  Um teste de integração (só loopback, com recetor local) que faz um load por IPC com um rig de loopback e exige
+  frames no recetor depois do play, nas 3 formas: rig misto (K8), loopback primeiro (K10) e sem --assume-integrity
+  (K11). Accept próprio.
+falsification_required: |
+  K8r, K10r e K11r (F7/falsifier/<forma>/mutacao.diff) ficam vermelhos por `panicked at` no teste novo. Controlo
+  negativo: o código limpo passa, com N frames > 0 no recetor.
 review_by: 2026-12-31
 ```

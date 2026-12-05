@@ -1,6 +1,9 @@
 //! Ponto de entrada do daemon. Só CLI e cablagem — a lógica está na biblioteca, para que o
 //! laço seja testável sem processo, sem relógio e sem sinais.
 
+// TD-040 (accept v4): sem ponto autorizado neste binário — nenhum socket.
+#![forbid(clippy::disallowed_types, clippy::disallowed_methods)]
+
 #[cfg(unix)]
 use led_daemon::{ShowId, ShowRuntime};
 #[cfg(unix)]

@@ -1,11 +1,14 @@
 # TD-034 — os testes UDP sobre loopback deixam de depender do buffer de receção do SO
 git-hash: 2267dbd
-watched: crates/led-protocols/src/artnet.rs sha256:c1a148d533f326394bbbb585c1a01e16b9c6a1821484a21aa91838e9e8e1ae94
+watched: crates/led-protocols/src/artnet.rs sha256:d1f005c447a4320109adec2c38d541eefd0b510da829c93adee84d0f30f1cfb9
 watched: integration-tests/tests/udp_chaos.rs sha256:0ab7d828185557db508ab6cb8863166d5d1d2721525a9c391f5b9c1a3403c6d5
 watched: integration-tests/src/lib.rs sha256:3414274e07c8d8b23492a810322cedaf74363bafa4fbcac6b902970b4392e63e
 source_files: crates/led-protocols/src/artnet.rs, integration-tests/tests/udp_chaos.rs, integration-tests/src/lib.rs
 required_test: artnet_sequence_is_per_universe_and_wraps_skipping_zero
 data: 2026-11-21
+# REPIN 2026-12-05 (TD-040 F8, accept v4 sha256 8ae9e3be…57c3): artnet.rs só ganhou
+# atributos de lint do TD-040 (deny/forbid/allow/expect de clippy::disallowed_*), sem mudança de comportamento;
+# required_test artnet_sequence_is_per_universe_and_wraps_skipping_zero ... ok na árvore F8 (~/lumyx-evidence/2026-12-04-td040/F8/gates/test.log).
 
 # PORQUE EXISTE
 #

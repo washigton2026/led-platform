@@ -5,6 +5,9 @@
 //! derivar de um módulo que só existe em unix (TD-021). O `server` reexporta-os, portanto
 //! `led_daemon_bin::server::{MAX_LINE, REPLY_TIMEOUT}` continua a ser o mesmo objeto.
 
+// TD-040 (accept v4): sem ponto autorizado neste módulo — nenhum socket.
+#![cfg_attr(not(test), forbid(clippy::disallowed_types, clippy::disallowed_methods))]
+
 use std::time::Duration;
 
 /// Tamanho máximo de uma linha de pedido. Sem isto, um cliente que nunca envie `\n` faz o

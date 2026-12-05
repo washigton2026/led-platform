@@ -64,6 +64,7 @@ pub trait DevicePresence {
 pub struct ArtPollPresence;
 
 impl DevicePresence for ArtPollPresence {
+    #[expect(clippy::disallowed_methods, reason = "TD-040: ArtPoll de descoberta, fora do âmbito (accept-v2 §3.3)")]
     fn probe(&self, target: IpAddr) -> Presence {
         let IpAddr::V4(ip) = target else {
             return Presence::Unavailable("ArtPoll é IPv4; alvo é IPv6".into());

@@ -2,11 +2,13 @@
 git-hash: 504d1db
 watched: crates/led-hal/src/network_guard.rs sha256:8545f8c75df956606d9d389f99943ad8832fd01e7b609fc7592340de48b2df92
 watched: crates/led-hal/src/saida_autorizada.rs sha256:bf7fb41069a4f36c4fa2293a55e76378a0c4b5c5f4bdd68d6e1c0952ae488c6f
-watched: crates/led-daemon-bin/src/output.rs sha256:593f4fbf0088dc2f615854e643f7d2aaf22d622a2340fd2d801cc161440c2921
-watched: crates/led-daemon-bin/src/stage.rs sha256:a05b5f6e8041777c279f855cf55c298c81af2b269be1f42337f7d5f2099064a2
-watched: crates/led-daemon-bin/src/run.rs sha256:c7b30304a5d690ae4342cba6712a53ac580c8f1a7eef2cab425384169ac8d720
-watched: crates/led-daemon-bin/src/preflight.rs sha256:924541893f2f8085708cf01fbe148879ca8949cb66f35f1ef16989f7e026303d
-source_files: crates/led-hal/src/network_guard.rs, crates/led-hal/src/saida_autorizada.rs, crates/led-daemon-bin/src/output.rs, crates/led-daemon-bin/src/stage.rs, crates/led-daemon-bin/src/run.rs, crates/led-daemon-bin/src/preflight.rs
+watched: crates/led-daemon-bin/src/output.rs sha256:171dd6ce3dc7ae373109eeb0b701b05f4785d7a65f29c8a6e910ca474333940c
+watched: crates/led-daemon-bin/src/stage.rs sha256:e94a80c1a0af677c744193815f5388e59c810b37b35bbb84c87da36903f2e498
+watched: crates/led-daemon-bin/src/run.rs sha256:03f3ee700169ba9c7c728d2b78b48517b883b4d6effdabfc09286051c86664ec
+watched: crates/led-daemon-bin/src/preflight.rs sha256:19e3ed6cff3ccf5adffda04b50db6eb4e0e10207c12912397ae1bdca3d5bb166
+watched: crates/led-daemon-bin/clippy.toml sha256:6318bddc784883492dfe1b4e61bc0aeae36a097622c7c7d243e25610f61f19ab
+watched: crates/led-protocols/clippy.toml sha256:0995af2d1ba7fe494bd1a660e4bc5a07308807c8361f6c8e620afd1f5085c177
+source_files: crates/led-hal/src/network_guard.rs, crates/led-hal/src/saida_autorizada.rs, crates/led-daemon-bin/src/output.rs, crates/led-daemon-bin/src/stage.rs, crates/led-daemon-bin/src/run.rs, crates/led-daemon-bin/src/preflight.rs, crates/led-daemon-bin/clippy.toml, crates/led-protocols/clippy.toml
 required_test: a_saida_so_abre_os_alvos_que_a_prova_cobre
 data: 2026-12-04
 
@@ -95,3 +97,56 @@ test result: ok. 119 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fi
 #   vermelho · C0 antes e depois verde. 0 `error[E` nos vermelhos.
 #   Não prova: o P2 no fio sob a regra «só loopback» (o ramo sem prova só existe com um alvo de rede; NOT_MEASURED);
 #   a ronda final do falsificador (por correr); CI do PR do commit F6 (depois do push).
+
+## 7. F8 — a classe fecha por ARQUITETURA: lints do clippy (accept v4, sha256 8ae9e3be…57c3)
+#   Porquê: a ronda final do falsificador (F7, sobre 4e028cb) achou o P2b DENTRO da classe (a). Era um
+#   `std::net::UdpSocket::bind` dentro de `thread_local!{}`, que o estrutural syn não via. Gate verde, 1273/0/10
+#   (~/lumyx-evidence/2026-12-04-td040/F7/STOP.md, sha256 6596659a…e534). Decisões do proprietário (2026-12-05):
+#   opção 1 (arquitetura), SEM nova ronda do falsificador, e a prova é um conjunto fixo de controlos negativos.
+#   O quê:
+#     - crates/led-daemon-bin/clippy.toml:
+#       - disallowed-types: std::net::{UdpSocket, TcpStream, TcpListener}; tokio::net::* e socket2::Socket, com
+#         allow-invalid; as 10 primitivas do led-protocols; led_player::DdpOutput;
+#       - disallowed-methods: bind/connect/send/send_to do std; bind_sender, discover_controllers, poll_conflicts; e
+#         TODAS as fns associadas sem self das primitivas (o alias `pub type X = T` só é apanhado pelo construtor).
+#     - crates/led-protocols/clippy.toml: os sockets do std e do tokio. Há 26 `#[expect]` por item (use, struct,
+#       construtor, envio), de modo que uma primitiva nova, mesmo com o tipo renomeado, exige um expect novo.
+#     - Níveis:
+#       - `#![deny]` nas raízes (as duas libs e o lumyx-hwcheck);
+#       - `#![forbid]` nos bins sem socket;
+#       - `#![cfg_attr(not(test), forbid)]` nos 15 módulos sem ponto autorizado;
+#       - testes unitários isentos por um `cfg_attr(test, allow)` na raiz da lib; 18 ficheiros de teste de
+#         integração com um `#![allow]` cada (recetores em loopback).
+#     - Pontos autorizados no daemon:
+#       - output.rs `OutputManager::open`;
+#       - preflight.rs `ArtPollPresence::probe` (ArtPoll, accept-v2 §3.3);
+#       - lumyx-hwcheck `medir_artpoll` (ArtPoll RTT) e `ler_json_info` (HTTP de monitorização). O hwcheck está no
+#         TD-041. O `ler_json_info` é um desvio declarado, a rever pelo proprietário.
+#     - O gate `output::tests::os_lints_de_saida_so_cedem_nos_pontos_autorizados` exige:
+#       - o censo EXATO dos atributos que nomeiam estes lints, ou clippy::style/all/warnings, nos dois crates (71);
+#       - sem build.rs, include!, #[path], [lints] ou .clippy.toml;
+#       - que os clippy.toml contenham os sockets e toda a API derivada pelo estrutural syn.
+#     - O estrutural syn do F6 fica como verificação secundária.
+#   Gates (~/lumyx-evidence/2026-12-04-td040/F8/gates):
+#     - test exit 0: 110 bins, 1274/0/10 (+1 = o gate novo); o gate listado 1×;
+#     - clippy exit 0, host e x86_64-pc-windows-gnu, 0 avisos.
+#   Controlo negativo (accept v4 §3): ~/lumyx-evidence/2026-12-04-td040/F8/neg. Cópia git archive 4e028cb + f8.diff
+#   (sha256 255a6f1e…6282), um CARGO_TARGET_DIR por variante. Oráculo: exit 101 e `error: use of a disallowed …`
+#   numa linha acrescentada pela mutação, 0 error[E (oraculo.txt).
+#     - Vermelhos, com os diffs exatos do falsificador: P2 (DdpBackend::new + ProtocolBackend), P2a (`use … as`),
+#       P2b (dentro de thread_local!, linhas 331–332), P2c (`<UdpSocket>::bind`), P2d2 (`pub use … as`, apanhado
+#       pelo bind_sender), P2e2 (`pub type`, apanhado pelo ArtNetDevice::unicast), P2f (primitiva nova com a
+#       semente renomeada, apanhada no próprio led-protocols).
+#     - W-P2b: o P2b também fica vermelho no alvo Windows.
+#     - N-cobertura: as entradas do clippy.toml são ignoradas em silêncio se não resolverem, por isso uma sentinela
+#       usa cada uma. Todas aparecem num error: 41/41 no daemon e 15/15 no led-protocols.
+#     - N-gate (panicked at no gate): um allow a mais no output.rs, um allow(clippy::style), uma entrada apagada do
+#       clippy.toml.
+#     - C0 antes e depois e W-C0 (Windows): exit 0.
+#   Não prova:
+#     - uma primitiva nova dentro do led-player (o crate fica no TD-041, sem lints; residual declarado);
+#     - o led-hal net_time/prometheus (accept-v2 §3.3, não listado);
+#     - código gerado fora do crate (proc-macros de terceiros);
+#     - um CLIPPY_CONF_DIR ou RUSTFLAGS externos (classe (b));
+#     - Linux e Windows reais (só o clippy cruzado); a CI vem depois do push.
+

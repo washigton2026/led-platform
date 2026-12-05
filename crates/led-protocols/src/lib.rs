@@ -27,6 +27,10 @@
 //! - WiFi is **unsupported** for live shows (cabled only).
 //! - Zero allocations on the send path (pre-sized buffers).
 
+// TD-040 (accept v4): os sockets só abrem nos pontos autorizados; o gate conta cada `expect`.
+#![deny(clippy::disallowed_types, clippy::disallowed_methods)]
+#![cfg_attr(test, allow(clippy::disallowed_types, clippy::disallowed_methods))]
+
 pub mod artnet;
 pub mod bind;
 pub mod ddp;

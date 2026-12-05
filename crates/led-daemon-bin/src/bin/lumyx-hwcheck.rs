@@ -15,10 +15,14 @@
 //! **Reprova com código 2.** Não produz zeros, não produz médias de zero amostras, e nenhuma
 //! linha do relatório diz `PASS`. Ver [`led_daemon_bin::hwcheck`].
 
+// TD-040 (accept v4): os sockets só abrem nos pontos autorizados; o gate conta cada `expect`.
+#![deny(clippy::disallowed_types, clippy::disallowed_methods)]
+
 use led_core::{LogicalFrame, PixelColor};
 use led_daemon_bin::hwcheck::{Amostras, Relatorio, Saida, Veredito};
 use led_daemon_bin::{profile_by_name, OutputConfig, OutputManager};
 use std::io::{Read, Write};
+#[expect(clippy::disallowed_types, reason = "TD-040: os sockets do ArtPoll RTT e do /json/info, abaixo")]
 use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::time::{Duration, Instant};
 
@@ -169,6 +173,7 @@ fn nome_estatico(proto: &str) -> &'static str {
 }
 
 /// Mede latência de ida-e-volta por ArtPoll. Devolve as amostras e, se falhar, o porquê.
+#[expect(clippy::disallowed_types, clippy::disallowed_methods, reason = "TD-040: ArtPoll RTT, fora do âmbito (accept-v2 §3.3)")]
 fn medir_artpoll(alvo: Ipv4Addr, n: u32) -> (Amostras, String) {
     let sock = match UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) {
         Ok(s) => s,
@@ -224,6 +229,7 @@ fn medir_artpoll(alvo: Ipv4Addr, n: u32) -> (Amostras, String) {
 /// Por isso lemos por `Content-Length`: um timeout com a resposta **já completa** é fim de
 /// resposta, não falha. Um timeout com a resposta **incompleta** continua a ser falha — essa
 /// distinção é o ponto todo, senão voltávamos a não saber se o nó respondeu.
+#[expect(clippy::disallowed_types, clippy::disallowed_methods, reason = "TD-040: HTTP de monitorização ao /json/info (accept-v2 §3.3); o lumyx-hwcheck está no TD-041")]
 fn ler_json_info(alvo: Ipv4Addr) -> Result<String, String> {
     let mut s = TcpStream::connect_timeout(
         &SocketAddr::from((alvo, 80)),

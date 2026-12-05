@@ -3,6 +3,9 @@
 //! Tudo aqui é parametrizado por [`Pacer`] e por um sinal de encerramento, para que o laço
 //! **inteiro** seja testável sem relógio de parede e sem sinais do SO.
 
+// TD-040 (accept v4): sem ponto autorizado neste módulo — nenhum socket.
+#![cfg_attr(not(test), forbid(clippy::disallowed_types, clippy::disallowed_methods))]
+
 use crate::journal::{event_to_json, notice_to_json, state_to_json, Journal};
 use crate::loader::Integrity;
 use crate::pacer::Pacer;

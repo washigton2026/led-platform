@@ -66,6 +66,35 @@ entrada, não estrutural; fica aqui. «estrutural, sem ADR» = não promovida no
 
 ---
 
+### 2026-12-05 — TD-040 F8: a fronteira fecha por arquitetura (lints do clippy); TD-043 aberto
+
+**Done.**
+- F7, a ronda final do falsificador sobre 4e028cb, deu FALSE_GREEN com o P2b, DENTRO da classe (a): um
+  `UdpSocket::bind` dentro de `thread_local!{}`, que o estrutural syn não vê. STOP.
+- Decisões do proprietário (2026-12-05) → accept v4 (sha 8ae9e3be…57c3). Os sockets e as primitivas de saída passam
+  a ser `disallowed-types`/`disallowed-methods` do clippy, num `clippy.toml` no led-daemon-bin e no led-protocols:
+  - `deny` nas raízes e `forbid` onde não há ponto autorizado;
+  - um `#[expect]` por ponto autorizado: o `OutputManager::open`, o ArtPoll do pré-voo e, no lumyx-hwcheck, o ArtPoll
+    RTT e o `/json/info`;
+  - um `expect` por item de socket no led-protocols.
+- Gate `os_lints_de_saida_so_cedem_nos_pontos_autorizados`:
+  - censo exato dos atributos de lint (71);
+  - sem build.rs, `include!`, `#[path]` nem `[lints]`;
+  - o clippy.toml contém toda a API derivada pelo syn.
+- Controlos negativos F8, sem nova ronda do falsificador: P2, P2a, P2b, P2c, P2d2, P2e2 e P2f vermelhos no clippy; o
+  P2b também no alvo Windows. N-cobertura: cada entrada do clippy.toml resolve. N-gate: 3/3 vermelhos. C0 verde.
+- As fixações `watched:` das evidências dos TD-021, 023, 029, 034, 036 e 040 voltam a ser calculadas: só mudaram
+  atributos de lint, e os `required_test` passam.
+- TD-043 (open, Medium): nenhum teste observa o fio depois de um load por IPC (K8r/K10r/K11r, FORA da fronteira).
+
+**Invariants verified.** ADR-0005 no ponto de efeito, imposto pelo compilador: nenhum socket nem primitiva de saída
+no led-daemon-bin fora dos pontos autorizados, incluindo dentro de macros.
+
+**Pending.**
+- ledger-keeper;
+- push pelo proprietário e CI do PR lida job a job;
+- residuais declarados: uma primitiva nova no led-player (TD-041) e o led-hal net_time/prometheus.
+
 ### 2026-12-05 — TD-040 F6: o estrutural Q5 deriva as primitivas de saída; TD-042 aberto
 
 **Done.**

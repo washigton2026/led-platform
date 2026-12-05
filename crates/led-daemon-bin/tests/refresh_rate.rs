@@ -3,6 +3,8 @@
 //! Escritos antes da implementação, como o ADR exige. A comparação corre **uma vez**, na
 //! abertura do palco — não há relógio novo e o `Pacer` não muda.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use led_core::PixelColor;
 use led_daemon::{ShowId, ShowRuntime, State};
 use led_daemon_bin::{

@@ -1,7 +1,10 @@
 # TD-036 — o veredito de tempo do custo_do_fanout sai da CI; a CI corre só os asserts de alocação
 git-hash: b4c3b7a
-watched: crates/led-daemon-bin/tests/custo_do_fanout.rs sha256:0e8044524c0879cf800fd40e386c0035d66cfcc1cc0a3847badd373f8680559b
+watched: crates/led-daemon-bin/tests/custo_do_fanout.rs sha256:458575573d5c91a0bbef27b2d8dc3805e665363f69ef0b8df69f43f3b7ddc0f6
 data: 2026-11-26
+# REPIN 2026-12-05 (TD-040 F8, accept v4 sha256 8ae9e3be…57c3): custo_do_fanout.rs só ganhou
+# atributos de lint do TD-040 (deny/forbid/allow/expect de clippy::disallowed_*), sem mudança de comportamento;
+# required_test o_custo_do_fanout_e_medido_e_as_alocacoes_sao_exactas ... ok na árvore F8 (~/lumyx-evidence/2026-12-04-td040/F8/gates/test.log).
 
 # PORQUE EXISTE
 #

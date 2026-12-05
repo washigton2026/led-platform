@@ -10,6 +10,8 @@
 //! ESP32-POE na rede. Confundir as duas coisas seria exatamente o falso-verde que o KB-012
 //! descreve — um teste verde que não exercita a propriedade que se afirma.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use led_core::PixelColor;
 use led_daemon_bin::{
     descriptor_from_path, profile_by_name, FrameSource, OutputConfig, OutputManager,

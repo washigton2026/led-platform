@@ -11,6 +11,8 @@
 //! profile declara — que é a parte que se pode saber sem hardware, e que era exatamente onde
 //! estava o defeito da ordem de canais encontrado nesta fatia.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use led_core::{ColorFormat, PixelColor, RgbOrder};
 use led_daemon_bin::{OutputConfig, OutputManager};
 use led_hardware_profile::{HardwareProfile, HardwareRegistry, Protocol, Transport};

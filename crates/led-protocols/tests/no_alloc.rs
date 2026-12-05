@@ -8,6 +8,8 @@
 //! A counting global allocator records every allocation on the whole process; after a
 //! warm-up window, a large batch of `send_universe` calls must allocate exactly zero times.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::net::UdpSocket;

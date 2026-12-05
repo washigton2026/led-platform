@@ -13,6 +13,9 @@
 //! **Não se verifica integridade.** `pixel_hash` recebe `&[ShowRecord]` — ou seja, exige o
 //! show inteiro em memória. Um hash em fluxo não existe hoje. Ver [`Integrity`].
 
+// TD-040 (accept v4): sem ponto autorizado neste módulo — nenhum socket.
+#![cfg_attr(not(test), forbid(clippy::disallowed_types, clippy::disallowed_methods))]
+
 use led_daemon::{ShowDescriptor, ShowId};
 use led_show_recorder::{ReadError, ShowReader};
 

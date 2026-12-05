@@ -4,10 +4,13 @@ watched: crates/audio-core/tests/no_alloc.rs sha256:b3250c4756257cd0752f20fc70ca
 watched: crates/led-hal/tests/no_alloc.rs sha256:b715113386a1c57f33cc5db2d2c0016e064fe3691471fc7f369f8375ac09e742
 watched: crates/led-pixel-engine/tests/no_alloc.rs sha256:b6430530b4d270af5954cec3666d8643b0f8097b22454152781ac871de1a2b5a
 watched: crates/led-sequencer/tests/no_alloc.rs sha256:61de8b8fe0c392bba7cdc7764471a39190b16743a5e69ddc5f3226a1b2039e29
-watched: crates/led-protocols/tests/no_alloc.rs sha256:3634a481b9fd42f5e2768423ecba9082472e044a5f9efe7033ee6a88fe47cc19
+watched: crates/led-protocols/tests/no_alloc.rs sha256:26266a8bb19b094e4f02876c691931895972605f978175f838d0952ce3ff226f
 source_files: crates/audio-core/tests/no_alloc.rs, crates/led-hal/tests/no_alloc.rs, crates/led-pixel-engine/tests/no_alloc.rs, crates/led-sequencer/tests/no_alloc.rs, crates/led-protocols/tests/no_alloc.rs
 required_test: outra_thread_marcada_nao_entra_na_contagem_desta
 data: 2026-10-08
+# REPIN 2026-12-05 (TD-040 F8, accept v4 sha256 8ae9e3be…57c3): no_alloc.rs só ganhou
+# atributos de lint do TD-040 (deny/forbid/allow/expect de clippy::disallowed_*), sem mudança de comportamento;
+# required_test outra_thread_marcada_nao_entra_na_contagem_desta ... ok na árvore F8 (~/lumyx-evidence/2026-12-04-td040/F8/gates/test.log).
 
 # PORQUE EXISTE
 #

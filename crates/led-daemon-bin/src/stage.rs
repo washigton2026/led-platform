@@ -21,6 +21,9 @@
 //! chamador e escrito no journal. A regra de degradação segura do `control-protocol.md` diz
 //! que o show continua — o que é proibido é falhar em **silêncio**.
 
+// TD-040 (accept v4): sem ponto autorizado neste módulo — nenhum socket.
+#![cfg_attr(not(test), forbid(clippy::disallowed_types, clippy::disallowed_methods))]
+
 use crate::loader::LoadError;
 use crate::output::{OutputConfig, OutputManager};
 use crate::source::FrameSource;

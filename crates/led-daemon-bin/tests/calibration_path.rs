@@ -13,6 +13,8 @@
 //! protocolos. Um teste que só verificasse que o `OutputManager` guarda a calibração provaria
 //! que o campo foi copiado — não que ele chega ao fio.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use led_core::{ColorFormat, LogicalFrame, PixelColor, RgbOrder};
 use led_daemon_bin::{profile_by_name, OutputConfig, OutputManager};
 use led_hardware_profile::{Calibration as ProfileCalibration, HardwareProfile, Transport};

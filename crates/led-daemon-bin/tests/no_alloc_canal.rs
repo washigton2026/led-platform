@@ -22,6 +22,8 @@
 //! envio.* Não é «o blackout é grátis» — não é, e este ficheiro **mede** o que ele custa
 //! quando accionado, em vez de o esconder.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use led_core::{LogicalFrame, PixelColor};
 use led_daemon_bin::{profile_by_name, OutputConfig, OutputManager};
 use led_hardware_profile::{Calibration as ProfileCalibration, HardwareProfile};

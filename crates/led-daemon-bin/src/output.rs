@@ -773,6 +773,7 @@ impl OutputManager {
     /// e porta). Só o led-hal a emite: a `WifiBlockGuard` depois de um check com sucesso (ou do override afirmado),
     /// ou a `so_loopback` para alvos todos em loopback. Um alvo não coberto é recusado ANTES de qualquer socket —
     /// esvaziar ou saltar o pré-voo deixa de abrir a saída (K8–K11 da ronda 8d do TD-029).
+    #[expect(clippy::disallowed_types, clippy::disallowed_methods, reason = "TD-040: o único ponto de saída de show, depois da prova")]
     pub fn open(cfg: OutputConfig, prova: &SaidaAutorizada) -> std::io::Result<Self> {
         if let Some(alvo) = cfg.alvos.iter().find(|a| !prova.cobre(&a.addr)) {
             return Err(std::io::Error::new(
@@ -2077,5 +2078,345 @@ mod tests {
         )
         .unwrap();
         assert!(std::panic::catch_unwind(|| verificar_cobertura_primeiro(&nomes, &depois)).is_err(), "cobertura depois do construtor não vista");
+    }
+
+    // ── TD-040, accept v4: a classe fecha por ARQUITETURA ───────────────────────────────────────────────
+    //
+    // Os sockets e as primitivas de saída são `disallowed-types`/`disallowed-methods` do clippy (clippy.toml do
+    // led-daemon-bin e do led-protocols). O compilador vê o interior das macros; o syn acima não (o P2b da F7, um
+    // `UdpSocket::bind` dentro de `thread_local!{}`). Este gate fixa ONDE o lint pode ceder: cada atributo que nomeie
+    // estes lints, ou os grupos que os contêm, nos dois crates é EXATAMENTE um dos autorizados. Os nomes montam-se
+    // com `concat!` para este fonte não se contar a si próprio.
+
+    const LT: &str = concat!("clippy::disallowed", "_types");
+    const LM: &str = concat!("clippy::disallowed", "_methods");
+    const AGULHAS: [&str; 4] =
+        [concat!("disallowed", "_types"), concat!("disallowed", "_methods"), concat!("clippy", "::style"), concat!("clippy", "::all")];
+
+    /// (ficheiro, forma, item) — o item só nos `expect`, que cedem num item e só nele.
+    const CENSO_AUTORIZADO: [(&str, &str, &str); 71] = [
+        // led-daemon-bin: os pontos autorizados (accept v4 §1)
+        ("led-daemon-bin/src/output.rs", "expect-TM", "pub fn open"),
+        ("led-daemon-bin/src/preflight.rs", "expect-M", "fn probe"),
+        ("led-daemon-bin/src/bin/lumyx-hwcheck.rs", "expect-TM", "fn medir_artpoll"),
+        ("led-daemon-bin/src/bin/lumyx-hwcheck.rs", "expect-TM", "fn ler_json_info"),
+        ("led-daemon-bin/src/bin/lumyx-hwcheck.rs", "expect-T", "use std::net::"),
+        // led-daemon-bin: as raízes e o «forbid onde der»
+        ("led-daemon-bin/src/lib.rs", "deny-raiz", ""),
+        ("led-daemon-bin/src/lib.rs", "allow-testes-da-lib", ""),
+        ("led-daemon-bin/src/bin/lumyx-hwcheck.rs", "deny-raiz", ""),
+        ("led-daemon-bin/src/main.rs", "forbid", ""),
+        ("led-daemon-bin/src/bin/ledctl.rs", "forbid", ""),
+        ("led-daemon-bin/src/hwcheck.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/inventory.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/journal.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/json.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/limits.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/loader.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/pacer.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/proto.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/run.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/server.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/source.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/stage.rs", "forbid-fora-dos-testes", ""),
+        // led-daemon-bin: testes de integração (recetores em loopback)
+        ("led-daemon-bin/tests/blackout.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/calibration_path.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/custo_do_fanout.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/custo_do_on_tick.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/discovery.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/e2e_output.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/estado_por_alvo.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/no_alloc_canal.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/pipeline.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/profile_validation.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/refresh_rate.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/wled_driver.rs", "allow-ficheiro-de-teste", ""),
+        // led-protocols: cada primitiva no sítio onde guarda, abre ou usa o socket
+        ("led-protocols/src/artnet.rs", "expect-T", "use std::net::"),
+        ("led-protocols/src/artnet.rs", "expect-TM", "pub fn poll_conflicts"),
+        ("led-protocols/src/artnet.rs", "expect-TM", "pub fn discover_controllers"),
+        ("led-protocols/src/artnet.rs", "expect-T", "pub struct ArtNetDevice"),
+        ("led-protocols/src/artnet.rs", "expect-M", "fn send_physical"),
+        ("led-protocols/src/bind.rs", "expect-T", "use std::net::"),
+        ("led-protocols/src/bind.rs", "expect-TM", "pub fn bind_sender"),
+        ("led-protocols/src/ddp.rs", "expect-T", "use std::net::"),
+        ("led-protocols/src/ddp.rs", "expect-T", "pub struct DdpDevice"),
+        ("led-protocols/src/ddp.rs", "expect-M", "pub fn bound"),
+        ("led-protocols/src/ddp.rs", "expect-M", "pub fn send_pixels"),
+        ("led-protocols/src/device.rs", "expect-T", "use std::net::"),
+        ("led-protocols/src/device.rs", "expect-T", "pub struct SacnDevice"),
+        ("led-protocols/src/device.rs", "expect-T", "fn build"),
+        ("led-protocols/src/device.rs", "expect-M", "fn send_physical"),
+        ("led-protocols/src/router.rs", "expect-T", "use std::net::"),
+        ("led-protocols/src/router.rs", "expect-T", "pub struct SacnBackend"),
+        ("led-protocols/src/router.rs", "expect-TM", "pub fn new"),
+        ("led-protocols/src/router.rs", "expect-M", "fn send_universe"),
+        ("led-protocols/src/router.rs", "expect-T", "pub struct DdpBackend"),
+        ("led-protocols/src/router.rs", "expect-TM", "pub fn with_channels"),
+        ("led-protocols/src/router.rs", "expect-M", "fn send_universe"),
+        ("led-protocols/src/sender.rs", "expect-T", "use tokio::net::UdpSocket;"),
+        ("led-protocols/src/sender.rs", "expect-T", "pub struct UniverseState"),
+        ("led-protocols/src/sender.rs", "expect-TM", "pub async fn add_universe"),
+        ("led-protocols/src/sender.rs", "expect-M", "async fn universe_task"),
+        // led-protocols: as raízes, os módulos sem socket e os testes de integração
+        ("led-protocols/src/lib.rs", "deny-raiz", ""),
+        ("led-protocols/src/lib.rs", "allow-testes-da-lib", ""),
+        ("led-protocols/src/heartbeat.rs", "forbid-fora-dos-testes", ""),
+        ("led-protocols/src/packet.rs", "forbid-fora-dos-testes", ""),
+        ("led-protocols/src/pool.rs", "forbid-fora-dos-testes", ""),
+        ("led-protocols/tests/artnet_conflict.rs", "allow-ficheiro-de-teste", ""),
+        ("led-protocols/tests/bind_source.rs", "allow-ficheiro-de-teste", ""),
+        ("led-protocols/tests/no_alloc.rs", "allow-ficheiro-de-teste", ""),
+        ("led-protocols/tests/parallel_send.rs", "allow-ficheiro-de-teste", ""),
+        ("led-protocols/tests/sacn_multicast.rs", "allow-ficheiro-de-teste", ""),
+        ("led-protocols/tests/sacn_wire.rs", "allow-ficheiro-de-teste", ""),
+    ];
+
+    /// Todos os ficheiros dos dois crates (nome relativo a `crates/`, texto se for `.rs`).
+    fn ficheiros_dos_crates() -> Vec<(String, Option<String>)> {
+        fn andar(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() { andar(&p, out) } else { out.push(p) }
+            }
+        }
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut ps = Vec::new();
+        for c in ["led-daemon-bin", "led-protocols"] { andar(&crates.join(c), &mut ps) }
+        ps.sort();
+        ps.iter()
+            .map(|p| {
+                let nome = p.strip_prefix(&crates).unwrap().to_string_lossy().replace('\\', "/");
+                let texto = p.extension().is_some_and(|x| x == "rs").then(|| std::fs::read_to_string(p).unwrap());
+                (nome, texto)
+            })
+            .collect()
+    }
+
+    /// Cada linha (fora de comentários `//`) que nomeie os lints, ou um grupo que os contém, classificada.
+    /// Uma forma fora das cinco raízes e dos `#[expect(…, reason = "TD-040: …")]` é «OUTRO» — inclusive um
+    /// atributo partido por linhas, um `allow` num item, um `cfg_attr` diferente.
+    fn censo(ficheiros: &[(String, String)]) -> Vec<(String, &'static str, String)> {
+        let raizes = [
+            (format!("#![deny({LT}, {LM})]"), "deny-raiz"),
+            (format!("#![cfg_attr(test, allow({LT}, {LM}))]"), "allow-testes-da-lib"),
+            (format!("#![cfg_attr(not(test), forbid({LT}, {LM}))]"), "forbid-fora-dos-testes"),
+            (format!("#![forbid({LT}, {LM})]"), "forbid"),
+            (format!("#![allow({LT}, {LM})]"), "allow-ficheiro-de-teste"),
+        ];
+        let expects = [(format!("{LT}, {LM}"), "expect-TM"), (LT.to_string(), "expect-T"), (LM.to_string(), "expect-M")];
+        let mut out = Vec::new();
+        for (nome, texto) in ficheiros {
+            let linhas: Vec<&str> = texto.lines().collect();
+            for (i, l) in linhas.iter().enumerate() {
+                let s = l.trim();
+                if s.starts_with("//") || !(AGULHAS.iter().any(|a| s.contains(a)) || (s.starts_with('#') && s.contains("warnings"))) {
+                    continue;
+                }
+                let expect = s
+                    .strip_prefix("#[expect(")
+                    .and_then(|r| r.split_once(", reason = \"TD-040: "))
+                    .filter(|(_, fim)| fim.ends_with("\")]"))
+                    .and_then(|(lints, _)| expects.iter().find(|(e, _)| e == lints));
+                let (forma, item) = if let Some((_, f)) = raizes.iter().find(|(r, _)| r == s) {
+                    (*f, String::new())
+                } else if let Some((_, f)) = expect {
+                    let item = linhas[i + 1..].iter().map(|l| l.trim()).find(|l| !l.starts_with('#') && !l.starts_with("//")).unwrap_or("");
+                    (*f, item.split(['(', '{', '<']).next().unwrap().trim().to_string())
+                } else {
+                    ("OUTRO", s.to_string())
+                };
+                out.push((nome.clone(), forma, item));
+            }
+        }
+        out.sort();
+        out
+    }
+
+    fn verificar_censo(ficheiros: &[(String, String)]) {
+        let mut falta: Vec<(String, &str, String)> =
+            CENSO_AUTORIZADO.iter().map(|(f, t, i)| (f.to_string(), *t, i.to_string())).collect();
+        let mut a_mais = Vec::new();
+        for v in censo(ficheiros) {
+            match falta.iter().position(|e| *e == v) {
+                Some(k) => { falta.remove(k); }
+                None => a_mais.push(v),
+            }
+        }
+        assert!(a_mais.is_empty() && falta.is_empty(), "o lint cede fora do autorizado.\na mais: {a_mais:#?}\nem falta: {falta:#?}");
+    }
+
+    /// Nenhum fonte fora do `src/**/*.rs` e do `tests/*.rs` que o censo lê: sem `build.rs`, `include!` nem `#[path]`.
+    fn verificar_fontes(ficheiros: &[(String, Option<String>)]) {
+        for (nome, texto) in ficheiros {
+            assert!(!nome.ends_with("/build.rs"), "build.rs em {nome}");
+            assert!(!nome.ends_with(".clippy.toml"), "um .clippy.toml sobrepõe-se ao clippy.toml: {nome}");
+            if nome.ends_with("Cargo.toml") {
+                let t = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(nome)).unwrap();
+                assert!(!t.contains("[lints"), "níveis de lint no {nome}");
+            }
+            for (i, l) in texto.iter().flat_map(|t| t.lines()).enumerate() {
+                let s = l.trim();
+                for agulha in [concat!("include", "!("), concat!("#[pa", "th"), concat!("#![pa", "th")] {
+                    assert!(s.starts_with("//") || !s.contains(agulha), "{nome}:{}: {agulha}", i + 1);
+                }
+            }
+        }
+    }
+
+    /// Os caminhos de cada lista de um clippy.toml: (disallowed-types, disallowed-methods).
+    fn listas_do_clippy_toml(texto: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+        let (tipos, metodos) = texto.split_once("\ndisallowed-methods").expect("clippy.toml sem disallowed-methods");
+        let caminhos = |s: &str| -> BTreeSet<String> {
+            s.lines()
+                .filter(|l| !l.trim_start().starts_with('#'))
+                .filter_map(|l| l.split_once("path = \"").map(|(_, r)| r.split('"').next().unwrap().to_string()))
+                .collect()
+        };
+        for l in texto.lines().filter(|l| l.contains("allow-invalid")) {
+            assert!(l.contains("\"tokio::") || l.contains("\"socket2::"), "allow-invalid esconde um caminho errado: {l}");
+        }
+        (caminhos(tipos), caminhos(metodos))
+    }
+
+    /// A API das primitivas derivadas que o clippy.toml do daemon tem de nomear: os tipos, as fns livres e as fns
+    /// associadas sem `self` dos `impl` inerentes — é pelo construtor que um alias `pub type X = T` é apanhado.
+    /// Devolve (é tipo?, sufixo do caminho).
+    fn api_das_primitivas(itens: &[syn::Item], nomes: &BTreeSet<String>, out: &mut BTreeSet<(bool, String)>) {
+        let publico = |vis: &syn::Visibility| matches!(vis, syn::Visibility::Public(_));
+        for it in itens {
+            match it {
+                syn::Item::Struct(s) if nomes.contains(&s.ident.to_string()) && !e_cfg_test(&s.attrs) => { out.insert((true, s.ident.to_string())); }
+                syn::Item::Enum(e) if nomes.contains(&e.ident.to_string()) && !e_cfg_test(&e.attrs) => { out.insert((true, e.ident.to_string())); }
+                syn::Item::Trait(t) if nomes.contains(&t.ident.to_string()) && !e_cfg_test(&t.attrs) => { out.insert((true, t.ident.to_string())); }
+                syn::Item::Fn(f) if nomes.contains(&f.sig.ident.to_string()) && publico(&f.vis) && !e_cfg_test(&f.attrs) => {
+                    out.insert((false, f.sig.ident.to_string()));
+                }
+                syn::Item::Impl(i) if i.trait_.is_none() && !e_cfg_test(&i.attrs) => {
+                    let syn::Type::Path(p) = &*i.self_ty else { continue };
+                    let tipo = p.path.segments.last().unwrap().ident.to_string();
+                    if !nomes.contains(&tipo) { continue }
+                    for ii in &i.items {
+                        if let syn::ImplItem::Fn(f) = ii {
+                            if publico(&f.vis) && f.sig.receiver().is_none() { out.insert((false, format!("{tipo}::{}", f.sig.ident))); }
+                        }
+                    }
+                }
+                syn::Item::Mod(m) if !e_cfg_test(&m.attrs) => {
+                    if let Some((_, dentro)) = &m.content { api_das_primitivas(dentro, nomes, out) }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// O clippy.toml do daemon nomeia os sockets do sistema e TODA a API derivada; o do led-protocols, os sockets.
+    fn verificar_clippy_toml(daemon: &str, protocolos: &str, exigida: &[(&str, BTreeSet<(bool, String)>)]) {
+        let (dt, dm) = listas_do_clippy_toml(daemon);
+        let (pt, pm) = listas_do_clippy_toml(protocolos);
+        let sockets_t = ["std::net::UdpSocket", "std::net::TcpStream", "std::net::TcpListener", "socket2::Socket"];
+        let sockets_m = [
+            "std::net::UdpSocket::bind", "std::net::UdpSocket::connect", "std::net::UdpSocket::send", "std::net::UdpSocket::send_to",
+            "std::net::TcpStream::connect", "std::net::TcpStream::connect_timeout", "std::net::TcpListener::bind",
+        ];
+        for (lista, t, m) in [("daemon", &dt, &dm), ("led-protocols", &pt, &pm)] {
+            for s in sockets_t { assert!(t.contains(s), "clippy.toml do {lista} sem o tipo {s}") }
+            for s in sockets_m { assert!(m.contains(s), "clippy.toml do {lista} sem o método {s}") }
+        }
+        for s in ["tokio::net::UdpSocket"] { assert!(pt.contains(s), "clippy.toml do led-protocols sem o tipo {s}") }
+        for s in ["tokio::net::UdpSocket::bind", "tokio::net::UdpSocket::send_to"] {
+            assert!(pm.contains(s), "clippy.toml do led-protocols sem o método {s}")
+        }
+        for (crate_, api) in exigida {
+            assert!(!api.is_empty(), "premissa: API derivada do {crate_}");
+            for (e_tipo, sufixo) in api {
+                let lista = if *e_tipo { &dt } else { &dm };
+                assert!(
+                    lista.iter().any(|c| c.starts_with(&format!("{crate_}::")) && c.ends_with(&format!("::{sufixo}"))),
+                    "a primitiva {crate_}::…::{sufixo} não está no clippy.toml do daemon ({})",
+                    if *e_tipo { "disallowed-types" } else { "disallowed-methods" }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn os_lints_de_saida_so_cedem_nos_pontos_autorizados() {
+        let todos = ficheiros_dos_crates();
+        let rs: Vec<(String, String)> = todos.iter().filter_map(|(n, t)| t.clone().map(|t| (n.clone(), t))).collect();
+        assert!(rs.len() >= 50, "premissa: leu os dois crates ({})", rs.len());
+        verificar_censo(&rs);
+        verificar_fontes(&todos);
+
+        // A API derivada pelo estrutural (por crate) — o clippy.toml tem de a conter toda.
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let sementes: BTreeSet<String> = SEMENTES.iter().map(|s| s.to_string()).collect();
+        let protocolos: Vec<syn::File> = fontes(&crates.join("led-protocols/src"), &[]).into_iter().map(|(_, f)| f).collect();
+        let prim_p = derivar_de(&protocolos, &sementes);
+        let player: Vec<syn::File> = fontes(&crates.join("led-player/src"), &["main.rs"]).into_iter().map(|(_, f)| f).collect();
+        let prim_l = derivar_de(&player, &sementes.union(&prim_p).cloned().collect());
+        let mut api_p = BTreeSet::new();
+        for f in &protocolos { api_das_primitivas(&f.items, &prim_p, &mut api_p) }
+        let mut api_l = BTreeSet::new();
+        for f in &player { api_das_primitivas(&f.items, &prim_l, &mut api_l) }
+        eprintln!("API exigida: led_protocols {api_p:?} · led_player {api_l:?}");
+        for (e_tipo, s) in [(false, "ArtNetDevice::unicast"), (false, "DdpBackend::new"), (false, "poll_conflicts"), (true, "ProtocolBackend")] {
+            assert!(api_p.contains(&(e_tipo, s.to_string())), "piso: a API derivada não tem {s}");
+        }
+        assert!(api_l.contains(&(false, "DdpOutput::with_limits".to_string())), "piso: a API derivada não tem DdpOutput::with_limits");
+        let ler = |c: &str| std::fs::read_to_string(crates.join(c).join("clippy.toml")).unwrap();
+        let (daemon, prot) = (ler("led-daemon-bin"), ler("led-protocols"));
+        let exigida = [("led_protocols", api_p), ("led_player", api_l)];
+        verificar_clippy_toml(&daemon, &prot, &exigida);
+
+        // controlo negativo (KB-012): cada detetor reprova a sua isca
+        let com = |nome: &str, texto: String| {
+            let mut v = rs.clone();
+            v.push((nome.to_string(), texto));
+            v
+        };
+        for (nome, isca) in [
+            ("led-daemon-bin/src/run.rs", format!("#[allow({LM})]\nfn apagar_o_rig() {{}}")),
+            ("led-daemon-bin/src/run.rs", format!("#[expect({LT}, {LM}, reason = \"TD-040: blackout\")]\nfn apagar_o_rig() {{}}")),
+            ("led-daemon-bin/src/output.rs", format!("#[expect({LT}, {LM}, reason = \"TD-040: outro\")]\npub fn open_sem_prova() {{}}")),
+            ("led-daemon-bin/src/run.rs", format!("#[allow({})]\nfn f() {{}}", AGULHAS[2])),
+            ("led-daemon-bin/src/run.rs", format!("#![allow({})]", AGULHAS[3])),
+            ("led-daemon-bin/src/run.rs", "#![allow(warnings)]".to_string()),
+            ("led-daemon-bin/src/run.rs", format!("#[allow(\n    {LM}\n)]\nfn f() {{}}")),
+            ("led-daemon-bin/src/run.rs", format!("#![cfg_attr(not(windows), allow({LT}, {LM}))]")),
+            ("led-protocols/src/apagador.rs", format!("#[expect({LT}, reason = \"TD-040: apagador\")]\npub struct Apagador")),
+            ("led-protocols/src/apagador.rs", format!("#![allow({LT}, {LM})]")),
+        ] {
+            let v = com(nome, isca.clone());
+            assert!(std::panic::catch_unwind(|| verificar_censo(&v)).is_err(), "não visto: {nome}: {isca}");
+        }
+        // ... e um autorizado em falta também reprova (o `expect` do open apagado)
+        let sem_open: Vec<(String, String)> = rs
+            .iter()
+            .map(|(n, t)| (n.clone(), if n.ends_with("src/output.rs") { t.replacen("#[expect(", "#[cfg(any())] #[expect(", 1) } else { t.clone() }))
+            .collect();
+        assert!(std::panic::catch_unwind(|| verificar_censo(&sem_open)).is_err(), "expect do open em falta não visto");
+        for isca in [concat!("include", "!(\"x.txt\");"), concat!("#[pa", "th = \"../../fora.rs\"] mod fora;")] {
+            let v = vec![("led-daemon-bin/src/run.rs".to_string(), Some(isca.to_string()))];
+            assert!(std::panic::catch_unwind(|| verificar_fontes(&v)).is_err(), "não visto: {isca}");
+        }
+        let v = vec![("led-daemon-bin/build.rs".to_string(), Some(String::new()))];
+        assert!(std::panic::catch_unwind(|| verificar_fontes(&v)).is_err(), "build.rs não visto");
+        // o clippy.toml: uma primitiva apagada, um construtor apagado, um allow-invalid numa primitiva
+        for (de, para) in [
+            ("{ path = \"led_protocols::DdpBackend\", reason = \"TD-040: primitiva de saída\" },", ""),
+            ("{ path = \"led_protocols::ArtNetDevice::unicast\", reason = \"TD-040: primitiva de saída\" },", ""),
+            ("{ path = \"led_player::DdpOutput::with_limits\", reason = \"TD-040: primitiva de saída\" },", ""),
+            ("{ path = \"std::net::UdpSocket::send_to\", reason = \"TD-040: socket\" },", ""),
+            (
+                "{ path = \"led_protocols::SacnDevice\", reason = \"TD-040: primitiva de saída\" },",
+                "{ path = \"led_protocols::SacnDevice\", reason = \"TD-040: primitiva de saída\", allow-invalid = true },",
+            ),
+        ] {
+            assert_eq!(daemon.matches(de).count(), 1, "âncora do controlo negativo: {de}");
+            let mutado = daemon.replace(de, para);
+            assert!(std::panic::catch_unwind(|| verificar_clippy_toml(&mutado, &prot, &exigida)).is_err(), "clippy.toml mutado não visto: {de}");
+        }
     }
 }

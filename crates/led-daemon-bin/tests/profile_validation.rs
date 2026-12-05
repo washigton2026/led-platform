@@ -10,6 +10,8 @@
 //! pré-voo e do `Arm`. O `PreflightReport` do ADR-0023 continua com três campos e **não foi
 //! tocado**: um profile inválido não precisa de um quarto campo, precisa de não abrir palco.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use led_core::PixelColor;
 use led_daemon::{ShowId, ShowRuntime, State};
 use led_daemon_bin::{
