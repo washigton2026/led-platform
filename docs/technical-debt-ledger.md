@@ -2559,7 +2559,7 @@ falsification_required: |
   K8–K11 nas formas exatas da ronda 8d (r8d/runs/K8…K11/mutacao.diff) deixam de compilar (`error[E`) ou ficam vermelhos
   por `panicked at`; o mesmo para G1L/G1F/G1M/G1A/G1I (ronda 8c) e para um filtro novo sobre qualquer campo da Config.
   Controlo negativo: uma saída de rede aberta sem a prova não compila.
-fix_ref:   "Ramo fix/td-040-saida-autorizada (base 8016111), accept v2 sha 3667955a…e76c + plano sha 96e3d09d…c1ce, aprovados pelo proprietário a 2026-12-04 (P1–P6). F1 fd700da: led-hal emite a SaidaAutorizada (campos privados; autorizar/autorizar_com_override com um só check; so_loopback pura; WifiActive nunca emite; ProbeUnavailable só com o override), sonda injetável (com_sysfs/com_comandos/nao_suportada, proibidas em produção por estrutural do workspace), AssumeNoWifi movido para o led-hal. F2 f32f032: &WifiBlockGuard concreto no pré-voo e no run.rs (FM1/G1* → E0308); os estruturais G1 da adenda 2 substituídos por «zero PermissiveGuard / dyn NetworkGuard / impl NetworkGuard na produção do led-daemon-bin» (P2). F3 504d1db: OutputManager::open(cfg, &prova) recusa um alvo não coberto antes de qualquer socket; Stage::preparar + Preparado::abrir; preparar → pré-voo → abrir nos 3 caminhos; network_ok = há prova (P5); D1 alterada (Q4); hwcheck opção (a) (P3). ADR-0005 Emenda 1 (F4, para revisão)."
+fix_ref:   "Ramo fix/td-040-saida-autorizada (base 8016111), accept v2 sha 3667955a…e76c + plano sha 96e3d09d…c1ce, aprovados pelo proprietário a 2026-12-04 (P1–P6). F1 fd700da: led-hal emite a SaidaAutorizada (campos privados; autorizar/autorizar_com_override com um só check; so_loopback pura; WifiActive nunca emite; ProbeUnavailable só com o override), sonda injetável (com_sysfs/com_comandos/nao_suportada, proibidas em produção por estrutural do workspace), AssumeNoWifi movido para o led-hal. F2 f32f032: &WifiBlockGuard concreto no pré-voo e no run.rs (FM1/G1* → E0308); os estruturais G1 da adenda 2 substituídos por «zero PermissiveGuard / dyn NetworkGuard / impl NetworkGuard na produção do led-daemon-bin» (P2). F3 504d1db: OutputManager::open(cfg, &prova) recusa um alvo não coberto antes de qualquer socket; Stage::preparar + Preparado::abrir; preparar → pré-voo → abrir nos 3 caminhos; network_ok = há prova (P5); D1 alterada (Q4); hwcheck opção (a) (P3). ADR-0005 Emenda 1 (F4, para revisão). F6 (accept v3 sha cf998c2b…a14f, decisões do proprietário de 2026-12-05 sobre o F5/STOP.md): o falsificador F5.2 achou o P2 (blackout com DdpBackend fora do open, gate verde) DENTRO da classe (a); o estrutural Q5 deixa de usar uma lista escrita à mão e DERIVA as primitivas (ponto fixo sobre o fonte de produção do led-protocols e do led-player, semente = tipos de socket), lê o interior das macros (P1) e tem um piso anti-vácuo; a descoberta ArtPoll do pré-voo é exceção nomeada (accept-v2 §3.3)."
 evidence_ref: docs/evidence/td-040-saida-autorizada-2026-12-04.md
 required_test: a_saida_so_abre_os_alvos_que_a_prova_cobre
 negative_control: |
@@ -2569,11 +2569,17 @@ negative_control: |
   E0308; dyn NetworkGuard e fonte injetada → estruturais); F3 8/8 (sem cobertura → required_test; cobertura depois do
   construtor e SacnDevice no run.rs → estrutural Q5; palco sem prova → E0061; prova fabricada → E0451; D1 revertida e
   prova com WifiActive → tabela + coerência). C0 verde em cada fatia.
+  F6 4/4 (estrutural Q5 derivado; ~/lumyx-evidence/2026-12-04-td040/F6/neg, cópia git archive 2c3e5b6 + f6.diff sha
+  0ef12785…b31c, target por variante, 6 binários com sha distinto): N1 o P2 exato → panicked (DdpBackend em
+  OutputConfig::apagar_o_rig + use ProtocolBackend); N2 primitiva nova fictícia no led-protocols (NovaSaida) usada no
+  run.rs → panicked, sem tocar no teste; N3 a P1 (construtor dentro de vec![…]) → panicked; N4 semente vazia → piso
+  vermelho. C0 antes e depois verde.
 pending_gate: |
-  1. F5 (plano): lumyx-verifier sobre o HEAD do ramo; lumyx-falsifier com a fronteira «nenhum socket de saída para um
-     alvo de rede sem uma SaidaAutorizada que o cubra, no led-daemon-bin» — K8–K11, FM1 e G1* REEXPRESSOS sobre o
-     código novo; no máximo 1 ronda (+1 repetição se interrompida); DENTRO da classe (a) → STOP sem corrigir;
-     lumyx-ledger-keeper.
+  1. F5 (plano), feito sobre 2c3e5b6: verifier PASS; falsificador FALSE_GREEN (P2, DENTRO da classe (a)) → STOP
+     (~/lumyx-evidence/2026-12-04-td040/F5/STOP.md, sha256 ed41fd5b…2b35). Corrigido no F6 (accept v3).
+     A seguir: UMA ronda final do falsificador (exceção autorizada a 2026-12-05) sobre o commit F6, com a classe do P2 e
+     K8–K11, FM1, G1*, C1, C2, P1 e P3 reexpressos; DENTRO da classe (a) → STOP sem corrigir. Testemunhas e testes só
+     enviam para loopback com recetor local (regra do proprietário, 2026-12-05). Depois lumyx-ledger-keeper.
   2. CI do PR lida job a job (ubuntu-24.04, macos-26, windows-2025 incluídos): o required_test «... ok» e a contagem.
   3. Merge pelo proprietário e CI da main lida job a job. Só então closed, com a evidência de CI na região de prova.
 review_required: "Mudanças a crates/led-hal/src/network_guard.rs, crates/led-daemon-bin/src/run.rs, crates/led-daemon-bin/src/preflight.rs e ao ADR-0005 exigem revisão do proprietário antes do merge: o required_fix toca o led-hal (produção) e o ADR-0005, e o review_required do TD-029 cai quando o TD-029 fechar. Declarado, não imposto por ferramenta: sem CODEOWNERS (decisão do proprietário, 2026-11-28)."
@@ -2614,5 +2620,37 @@ progress: |
   2026-12-04 (TD-040 F3, 504d1db, opção (a) do proprietário — P3): o lumyx-hwcheck passou a abrir a saída só com uma
   SaidaAutorizada (so_loopback, senão a WifiBlockGuard real): sobre WiFi ativo ou sonda falhada RECUSA medir
   (Veredito::NaoMedido) até este TD trazer a flag explícita com origem `Medicao`. O led-player continua sem guarda.
+review_by: 2026-12-31
+```
+
+---
+
+## TD-042 — A `SaidaAutorizada` não tem prazo: um palco aberto com uma prova antiga sobrevive a um `load` recusado (ADR-0005)
+
+```yaml
+td_id:     TD-042
+title:     "A prova de rede do TD-040 vale só no instante de abrir: a SaidaAutorizada não tem prazo nem é reavaliada, e um palco aberto com uma prova antiga continua vivo depois de um load cujo pré-voo recusa (V1 do falsificador F5.2)"
+severity:  High
+status:    open
+origin:    "Falsificador F5.2 do TD-040 sobre 2c3e5b6 (2026-12-05, ~/lumyx-evidence/2026-12-04-td040/F5/falsifier/FALSIFIER.md, sha256 47089e3f…0ec3), observação V1, classificada FORA da fronteira «abrir sem prova» e NÃO medida. Registado por decisão do proprietário (2026-12-05, decisão 5 sobre o F5/STOP.md ed41fd5b…2b35). Área do ADR-0005."
+source_files: crates/led-daemon-bin/src/run.rs, crates/led-daemon-bin/src/stage.rs, crates/led-hal/src/saida_autorizada.rs
+context: |
+  Por leitura, não executado [INFERIDO]. O TD-040 põe a fronteira no ponto de efeito: `OutputManager::open` exige uma
+  SaidaAutorizada que cubra cada alvo. A prova é consumida no `abrir` e largada a seguir; não tem prazo e não é
+  reavaliada enquanto o palco vive. Um load novo cujo pré-voo recusa (por exemplo, o WiFi ligou-se entretanto) não
+  abre um palco novo, mas, pela leitura do falsificador, não fecha o anterior: o palco antigo continua a emitir com a
+  prova de um momento em que não havia WiFi. O teste `cada_load_decide_com_o_resultado_da_sua_propria_sonda`
+  (tests/sonda_de_rede.rs) cobre a decisão por load, não o fecho do palco anterior.
+impact: |
+  Possível emissão de show sobre WiFi ativo depois de uma recusa, o que o ADR-0005 proíbe, sem regressão de código:
+  basta a ordem «palco aberto → WiFi liga → load recusado». Não observado; NOT_MEASURED.
+required_fix: |
+  Primeiro medir: um teste que abre o palco sem WiFi, liga o WiFi na sonda injetada, faz um load e observa o fio (só
+  loopback, com recetor local). Se o palco antigo continuar a emitir: decidir a política (fechar o palco numa recusa;
+  prova com prazo; reavaliação periódica) num accept próprio aprovado pelo proprietário. Toca no ADR-0005 e na
+  orquestração do run.rs.
+falsification_required: |
+  Com o palco aberto e a sonda a passar a WiFi ativo, um load recusado deixa 0 quadros no recetor depois da recusa
+  (recetor loopback, não a ausência de output_open). Controlo negativo: retirar o fecho/reavaliação → o teste fica vermelho.
 review_by: 2026-12-31
 ```

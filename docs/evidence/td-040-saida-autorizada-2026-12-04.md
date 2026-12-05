@@ -2,7 +2,7 @@
 git-hash: 504d1db
 watched: crates/led-hal/src/network_guard.rs sha256:8545f8c75df956606d9d389f99943ad8832fd01e7b609fc7592340de48b2df92
 watched: crates/led-hal/src/saida_autorizada.rs sha256:bf7fb41069a4f36c4fa2293a55e76378a0c4b5c5f4bdd68d6e1c0952ae488c6f
-watched: crates/led-daemon-bin/src/output.rs sha256:f87adee54165405b136316bf7036304c7dff23ab0572a1f8a79b032e866778f3
+watched: crates/led-daemon-bin/src/output.rs sha256:593f4fbf0088dc2f615854e643f7d2aaf22d622a2340fd2d801cc161440c2921
 watched: crates/led-daemon-bin/src/stage.rs sha256:a05b5f6e8041777c279f855cf55c298c81af2b269be1f42337f7d5f2099064a2
 watched: crates/led-daemon-bin/src/run.rs sha256:c7b30304a5d690ae4342cba6712a53ac580c8f1a7eef2cab425384169ac8d720
 watched: crates/led-daemon-bin/src/preflight.rs sha256:924541893f2f8085708cf01fbe148879ca8949cb66f35f1ef16989f7e026303d
@@ -69,7 +69,29 @@ test result: ok. 119 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fi
 ## 5. O que isto NÃO prova
 #   - Não é a CI (Linux/Windows) nem o falsificador (F5). Não é hardware: nenhum show num rig real. NOT_MEASURED.
 #   - Os construtores do led-protocols/led-player continuam chamáveis por outros crates; o confinamento é estrutural e
-#     só no led-daemon-bin (Q5). O led-player e o hwcheck com flag de medição são o TD-041.
+#     só no led-daemon-bin (Q5; a partir do F6, sobre primitivas DERIVADAS — §6). O led-player e o hwcheck com flag de medição são o TD-041.
 #   - Classe (b) (quem edita o led-hal) continua review_required.
 #   - Ocorrência local fora do âmbito: custo_do_fanout contou 0.01 alocações/frame sob carga (TD-DRAFT,
 #     ~/lumyx-evidence/2026-12-04-td040/F2/ocorrencia-fanout/, sha256 71af0c7a…9c1d); 20/20 verde sem carga.
+
+## 6. F6 — o estrutural Q5 passa a derivar as primitivas (accept v3, sha256 cf998c2b…a14f)
+#   Porquê: o falsificador F5.2 (sobre 2c3e5b6) achou o P2 DENTRO da classe (a): um blackout de boa-fé abria um
+#   `led_protocols::DdpBackend` fora do `OutputManager::open`, com o gate verde, porque a lista à mão tinha 4 nomes
+#   (~/lumyx-evidence/2026-12-04-td040/F5/STOP.md, sha256 ed41fd5b…2b35).
+#   O quê (só no módulo de testes do output.rs; a produção não muda):
+#     - ponto fixo sobre o fonte de produção do led-protocols e do led-player (lib): item público que menciona um tipo
+#       de socket (UdpSocket, TcpStream, TcpListener, socket2) ou outra primitiva é primitiva; um trait do crate é
+#       primitiva se uma primitiva o implementa. Derivadas hoje (14): ArtNetDevice, DdpBackend, DdpDevice, DdpOutput,
+#       ParallelSender, ProtocolBackend, RouteEntry, RouterDevice, SacnBackend, SacnDevice, UniverseState, bind_sender,
+#       discover_controllers, poll_conflicts (~/lumyx-evidence/2026-12-04-td040/F6/estrutural/out.log);
+#     - o uso no daemon é lido também dentro das macros (a P1 da F5: `vec![…]`) e nos `use`;
+#     - exceção nomeada: `ArtPollPresence::probe` → `led_protocols::discover_controllers` (descoberta ArtPoll do
+#       pré-voo, fora do âmbito pela accept-v2 §3.3), além do ArtPoll do hwcheck que já existia;
+#     - piso anti-vácuo: os 4 nomes antigos + DdpBackend, SacnBackend, RouterDevice, ParallelSender, ProtocolBackend,
+#       bind_sender e DdpOutput têm de ser derivados; funções puras (build/parse de pacotes) não.
+#   Controlo negativo (cópia git archive 2c3e5b6 + f6.diff sha256 0ef12785…b31c, target por variante, 6 binários com
+#   sha distinto; ~/lumyx-evidence/2026-12-04-td040/F6/neg): N1 o P2 exato → panicked · N2 primitiva nova fictícia no
+#   led-protocols usada no run.rs → panicked, sem tocar no teste · N3 a P1 → panicked · N4 semente vazia → piso
+#   vermelho · C0 antes e depois verde. 0 `error[E` nos vermelhos.
+#   Não prova: o P2 no fio sob a regra «só loopback» (o ramo sem prova só existe com um alvo de rede; NOT_MEASURED);
+#   a ronda final do falsificador (por correr); CI do PR do commit F6 (depois do push).

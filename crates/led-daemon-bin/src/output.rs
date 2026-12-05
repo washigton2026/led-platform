@@ -1757,8 +1757,13 @@ mod tests {
     }
 
     // ── Q5: as primitivas de saída só no `OutputManager::open`, e a cobertura antes delas ───────────────
+    //
+    // TD-040, accept v3: a lista de primitivas deixou de ser escrita à mão (o P2 da F5 abriu um `DdpBackend`
+    // que a lista de 4 nomes não via). É DERIVADA do fonte de produção do led-protocols e do led-player:
+    // um item público que menciona um tipo de socket, ou outra primitiva, é primitiva — por ponto fixo.
 
     use quote::ToTokens;
+    use std::collections::{BTreeMap, BTreeSet};
 
     fn tokens(t: &impl ToTokens) -> String {
         t.to_token_stream().to_string()
@@ -1771,14 +1776,146 @@ mod tests {
         })
     }
 
-    /// Os construtores de saída de rede (led-player, led-protocols) — o que abre sockets para o rig.
-    const PRIMITIVAS: [&str; 4] = ["DdpOutput", "ArtNetDevice", "SacnDevice", "DdpDevice"];
+    /// Os identificadores de um texto de tokens — é assim que se lê o interior de uma macro, que o `syn`
+    /// não analisa (a P1 da F5: o construtor dentro de `vec![…]`).
+    fn palavras(s: &str) -> impl Iterator<Item = String> + '_ {
+        s.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).map(String::from)
+    }
 
+    /// Os tipos de socket do sistema: a semente da derivação.
+    const SEMENTES: [&str; 4] = ["UdpSocket", "TcpStream", "TcpListener", "socket2"];
+
+    /// Todos os identificadores de um item, incluindo os de dentro das macros. Os comentários de
+    /// documentação não entram (são literais, não identificadores).
     #[derive(Default)]
+    struct Idents(BTreeSet<String>);
+
+    impl<'ast> syn::visit::Visit<'ast> for Idents {
+        fn visit_ident(&mut self, i: &'ast syn::Ident) {
+            self.0.insert(i.to_string());
+        }
+        fn visit_macro(&mut self, m: &'ast syn::Macro) {
+            syn::visit::visit_macro(self, m);
+            self.0.extend(palavras(&m.tokens.to_string()));
+        }
+    }
+
+    /// Um item de produção do crate de saída: se é público, o que menciona e que traits do crate implementa.
+    #[derive(Default)]
+    struct Entrada {
+        publico: bool,
+        idents: BTreeSet<String>,
+        implementa: BTreeSet<String>,
+    }
+
+    /// As entradas de um ficheiro, fora de `#[cfg(test)]`. Os `impl` juntam-se ao tipo (os métodos são dele).
+    fn entradas(itens: &[syn::Item], mapa: &mut BTreeMap<String, Entrada>) {
+        use syn::visit::Visit;
+        for it in itens {
+            let mut v = Idents::default();
+            let publico = |vis: &syn::Visibility| matches!(vis, syn::Visibility::Public(_));
+            let (nome, e_publico, implementa) = match it {
+                syn::Item::Struct(s) if !e_cfg_test(&s.attrs) => {
+                    v.visit_item_struct(s);
+                    (s.ident.to_string(), publico(&s.vis), None)
+                }
+                syn::Item::Enum(e) if !e_cfg_test(&e.attrs) => {
+                    v.visit_item_enum(e);
+                    (e.ident.to_string(), publico(&e.vis), None)
+                }
+                syn::Item::Fn(f) if !e_cfg_test(&f.attrs) => {
+                    v.visit_item_fn(f);
+                    (f.sig.ident.to_string(), publico(&f.vis), None)
+                }
+                syn::Item::Trait(t) if !e_cfg_test(&t.attrs) => {
+                    v.visit_item_trait(t);
+                    (t.ident.to_string(), publico(&t.vis), None)
+                }
+                syn::Item::Impl(i) if !e_cfg_test(&i.attrs) => {
+                    let syn::Type::Path(p) = &*i.self_ty else { continue };
+                    v.visit_item_impl(i);
+                    let tr = i.trait_.as_ref().map(|(_, t, _)| t.segments.last().unwrap().ident.to_string());
+                    (p.path.segments.last().unwrap().ident.to_string(), false, tr)
+                }
+                syn::Item::Mod(m) if !e_cfg_test(&m.attrs) => {
+                    if let Some((_, dentro)) = &m.content { entradas(dentro, mapa) }
+                    continue;
+                }
+                _ => continue,
+            };
+            let e = mapa.entry(nome).or_default();
+            e.publico |= e_publico;
+            e.idents.extend(v.0);
+            e.implementa.extend(implementa);
+        }
+    }
+
+    /// Ponto fixo: um item é primitiva se menciona uma semente ou uma primitiva; um trait do crate é
+    /// primitiva se uma primitiva o implementa. Devolve só os públicos (os que o daemon pode nomear).
+    fn derivar(mapa: &BTreeMap<String, Entrada>, sementes: &BTreeSet<String>) -> BTreeSet<String> {
+        let mut prim = BTreeSet::new();
+        loop {
+            let antes = prim.len();
+            for (nome, e) in mapa {
+                if e.idents.iter().any(|i| i != nome && (sementes.contains(i) || prim.contains(i))) {
+                    prim.insert(nome.clone());
+                    prim.extend(e.implementa.iter().filter(|t| mapa.contains_key(*t)).cloned());
+                }
+            }
+            if prim.len() == antes { break }
+        }
+        prim.retain(|n| mapa[n].publico);
+        prim
+    }
+
+    fn fontes(dir: &std::path::Path, excluir: &[&str]) -> Vec<(String, syn::File)> {
+        fn andar(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() { andar(&p, out) } else if p.extension().is_some_and(|x| x == "rs") { out.push(p) }
+            }
+        }
+        let mut ps = Vec::new();
+        andar(dir, &mut ps);
+        ps.sort();
+        ps.iter()
+            .map(|p| (p.strip_prefix(dir).unwrap().to_string_lossy().replace('\\', "/"), p))
+            .filter(|(nome, _)| !excluir.contains(&nome.as_str()))
+            .map(|(nome, p)| (nome, syn::parse_file(&std::fs::read_to_string(p).unwrap().replace("\r\n", "\n")).unwrap()))
+            .collect()
+    }
+
+    fn derivar_de(ficheiros: &[syn::File], sementes: &BTreeSet<String>) -> BTreeSet<String> {
+        let mut mapa = BTreeMap::new();
+        for f in ficheiros { entradas(&f.items, &mut mapa) }
+        derivar(&mapa, sementes)
+    }
+
+    /// As primitivas de saída: as do led-protocols, e as do led-player (lib) que as usam.
+    fn primitivas_derivadas() -> BTreeSet<String> {
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let sementes: BTreeSet<String> = SEMENTES.iter().map(|s| s.to_string()).collect();
+        let protocolos = fontes(&crates.join("led-protocols/src"), &[]);
+        assert!(protocolos.len() >= 8, "premissa: leu o led-protocols ({})", protocolos.len());
+        let mut prim = derivar_de(&protocolos.into_iter().map(|(_, f)| f).collect::<Vec<_>>(), &sementes);
+        let player = fontes(&crates.join("led-player/src"), &["main.rs"]);
+        assert!(!player.is_empty(), "premissa: leu o led-player");
+        let mais = derivar_de(&player.into_iter().map(|(_, f)| f).collect::<Vec<_>>(), &sementes.union(&prim).cloned().collect());
+        prim.extend(mais);
+        prim
+    }
+
     struct Primitivas {
+        nomes: BTreeSet<String>,
         contexto: Vec<String>,
         /// (contexto `Tipo::fn` ou `fn`, caminho) de cada uso de uma primitiva em produção.
         usos: Vec<(String, String)>,
+    }
+
+    impl Primitivas {
+        fn registar(&mut self, caminho: String) {
+            self.usos.push((self.contexto.last().cloned().unwrap_or_else(|| "<item>".into()), caminho));
+        }
     }
 
     impl<'ast> syn::visit::Visit<'ast> for Primitivas {
@@ -1804,42 +1941,50 @@ mod tests {
         }
         fn visit_path(&mut self, p: &'ast syn::Path) {
             let segs: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
-            let primitiva = segs.iter().any(|s| PRIMITIVAS.contains(&s.as_str()))
-                || segs.last().is_some_and(|s| s == "bind_sender")
-                || segs.windows(2).any(|w| w[0] == "UdpSocket" && w[1] == "bind");
-            if primitiva {
-                self.usos.push((self.contexto.last().cloned().unwrap_or_else(|| "<item>".into()), segs.join("::")));
+            if segs.iter().any(|s| self.nomes.contains(s)) || segs.windows(2).any(|w| w[0] == "UdpSocket" && w[1] == "bind") {
+                self.registar(segs.join("::"));
             }
             syn::visit::visit_path(self, p);
         }
+        fn visit_macro(&mut self, m: &'ast syn::Macro) {
+            syn::visit::visit_macro(self, m);
+            let dentro: Vec<String> = palavras(&m.tokens.to_string()).filter(|w| self.nomes.contains(w)).collect();
+            for w in dentro { self.registar(format!("{}!{{{w}}}", tokens(&m.path).replace(' ', ""))) }
+        }
+        fn visit_use_name(&mut self, n: &'ast syn::UseName) {
+            if self.nomes.contains(&n.ident.to_string()) { self.usos.push(("use".into(), n.ident.to_string())) }
+        }
         fn visit_use_rename(&mut self, r: &'ast syn::UseRename) {
-            if PRIMITIVAS.contains(&r.ident.to_string().as_str()) {
+            if self.nomes.contains(&r.ident.to_string()) {
                 self.usos.push(("use".into(), format!("{} as {}", r.ident, r.rename)));
             }
         }
     }
 
-    /// O que é permitido: os 3 construtores no `OutputManager::open` (output.rs), e o socket do ArtPoll do hwcheck
-    /// (não é saída de show). Mais nada, em nenhum ficheiro de produção do crate.
-    fn verificar_primitivas(ficheiro: &str, f: &syn::File) {
+    /// O que é permitido: qualquer primitiva no `OutputManager::open` (output.rs); a descoberta ArtPoll do
+    /// pré-voo (`ArtPollPresence::probe` → `discover_controllers`, fora do âmbito pela accept-v2 §3.3); e o
+    /// socket do ArtPoll do hwcheck (não é saída de show). Mais nada, em nenhum ficheiro de produção do crate.
+    fn verificar_primitivas(nomes: &BTreeSet<String>, ficheiro: &str, f: &syn::File) {
         use syn::visit::Visit;
-        let mut v = Primitivas::default();
+        let mut v = Primitivas { nomes: nomes.clone(), contexto: Vec::new(), usos: Vec::new() };
         v.visit_file(f);
         let fora: Vec<&(String, String)> = v
             .usos
             .iter()
             .filter(|(ctx, caminho)| {
-                let no_open = ficheiro == "output.rs" && ctx == "OutputManager::open"
-                    && PRIMITIVAS.iter().any(|p| caminho.contains(p));
+                let no_open = ficheiro == "output.rs" && ctx == "OutputManager::open";
+                let descoberta = ficheiro == "preflight.rs"
+                    && ctx == "ArtPollPresence::probe"
+                    && caminho == "led_protocols::discover_controllers";
                 let artpoll = ficheiro == "bin/lumyx-hwcheck.rs" && ctx == "medir_artpoll" && caminho == "UdpSocket::bind";
-                !(no_open || artpoll)
+                !(no_open || descoberta || artpoll)
             })
             .collect();
         assert!(fora.is_empty(), "{ficheiro}: primitiva de saída fora do OutputManager::open (Q5): {fora:?}");
     }
 
-    /// No `OutputManager::open`, a verificação de cobertura (`cobre`) vem ANTES do primeiro construtor.
-    fn verificar_cobertura_primeiro(f: &syn::File) {
+    /// No `OutputManager::open`, a verificação de cobertura (`cobre`) vem ANTES da primeira primitiva.
+    fn verificar_cobertura_primeiro(nomes: &BTreeSet<String>, f: &syn::File) {
         let mut corpo = None;
         for it in &f.items {
             if let syn::Item::Impl(i) = it {
@@ -1852,48 +1997,85 @@ mod tests {
                 }
             }
         }
-        let corpo = corpo.expect("OutputManager::open existe");
-        let cobre = corpo.find("cobre").expect("o open verifica a cobertura");
-        let primeiro = PRIMITIVAS.iter().filter_map(|p| corpo.find(p)).min().expect("o open constrói as saídas");
-        assert!(cobre < primeiro, "a cobertura tem de vir antes do primeiro construtor (TD-040)");
-        let antes = &corpo[..primeiro];
-        assert!(antes.contains("return Err"), "um alvo não coberto devolve erro antes de construir");
+        let w: Vec<String> = palavras(&corpo.expect("OutputManager::open existe")).collect();
+        let cobre = w.iter().position(|x| x == "cobre").expect("o open verifica a cobertura");
+        let primeiro = w.iter().position(|x| nomes.contains(x)).expect("o open constrói as saídas");
+        assert!(cobre < primeiro, "a cobertura tem de vir antes da primeira primitiva (TD-040): {}", w[primeiro]);
+        assert!(
+            w[..primeiro].windows(2).any(|p| p[0] == "return" && p[1] == "Err"),
+            "um alvo não coberto devolve erro antes de construir"
+        );
     }
 
     #[test]
     fn as_primitivas_de_saida_so_abrem_no_output_manager_open_depois_da_cobertura() {
-        fn andar(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for e in std::fs::read_dir(d).unwrap() {
-                let p = e.unwrap().path();
-                if p.is_dir() { andar(&p, out) } else if p.extension().is_some_and(|x| x == "rs") { out.push(p) }
-            }
+        let nomes = primitivas_derivadas();
+        eprintln!("primitivas derivadas ({}): {nomes:?}", nomes.len());
+        // Piso anti-vácuo: a derivação vê pelo menos o que a lista à mão via e o que lhe escapou (P2 da F5)...
+        for n in [
+            "DdpOutput", "ArtNetDevice", "SacnDevice", "DdpDevice", "bind_sender",
+            "DdpBackend", "SacnBackend", "RouterDevice", "ParallelSender", "ProtocolBackend",
+        ] {
+            assert!(nomes.contains(n), "a derivação não viu {n}: {nomes:?}");
         }
+        // ... e não é «tudo»: as funções puras de pacote não abrem sockets.
+        for n in ["build_ddp_packet", "parse_ddp_packet", "build_art_poll", "parse_art_poll_reply", "HEARTBEAT_MS"] {
+            assert!(!nomes.contains(n), "a derivação apanhou uma função pura: {n}");
+        }
+
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut ficheiros = Vec::new();
-        andar(&src, &mut ficheiros);
+        let ficheiros = fontes(&src, &[]);
         assert!(ficheiros.len() >= 10, "premissa: leu o src ({})", ficheiros.len());
-        for p in &ficheiros {
-            let nome = p.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
-            let f = syn::parse_file(&std::fs::read_to_string(p).unwrap().replace("\r\n", "\n")).unwrap();
-            verificar_primitivas(&nome, &f);
+        for (nome, f) in &ficheiros {
+            verificar_primitivas(&nomes, nome, f);
         }
-        verificar_cobertura_primeiro(&syn::parse_file(&include_str!("output.rs").replace("\r\n", "\n")).unwrap());
+        verificar_cobertura_primeiro(&nomes, &syn::parse_file(&include_str!("output.rs").replace("\r\n", "\n")).unwrap());
+
         // controlo negativo dos detetores (KB-012)
         for (ficheiro, isca) in [
             ("run.rs", "fn f() { let _ = led_protocols::SacnDevice::unicast(1, a, c, \"x\"); }"),
             ("run.rs", "fn f() { let _ = led_player::DdpOutput::with_limits(a, 1, c, 1, 1); }"),
             ("run.rs", "use led_protocols::ArtNetDevice as Saida;"),
+            ("run.rs", "use led_protocols::ParallelSender;"),
             ("stage.rs", "fn f() { let _ = led_protocols::bind_sender(None); }"),
             ("output.rs", "impl OutputManager { fn outra() { let _ = led_protocols::ArtNetDevice::unicast(1, a); } }"),
             ("bin/lumyx-hwcheck.rs", "fn medir_aceitacao() { let _ = std::net::UdpSocket::bind(a); }"),
+            // o P2 da F5: um blackout de boa-fé que abre um `DdpBackend` fora do open
+            (
+                "output.rs",
+                "impl OutputConfig { pub fn apagar_o_rig(&self) { for alvo in &self.alvos { let b = led_protocols::DdpBackend::new(alvo.addr, alvo.pixel_offset); } } }",
+            ),
+            // a P1 da F5: o construtor dentro de uma macro
+            ("run.rs", "fn f() { let v = vec![led_protocols::ArtNetDevice::unicast(1, a)]; }"),
+            // a exceção da descoberta é exata: outro chamador, ou outra primitiva no mesmo, reprova
+            ("preflight.rs", "impl X for ArtPollPresence { fn outra() { let _ = led_protocols::discover_controllers(a, t); } }"),
+            ("preflight.rs", "impl X for ArtPollPresence { fn probe() { let _ = led_protocols::poll_conflicts(a, t); } }"),
         ] {
             let f = syn::parse_file(isca).unwrap();
-            assert!(std::panic::catch_unwind(|| verificar_primitivas(ficheiro, &f)).is_err(), "não visto: {ficheiro}: {isca}");
+            assert!(std::panic::catch_unwind(|| verificar_primitivas(&nomes, ficheiro, &f)).is_err(), "não visto: {ficheiro}: {isca}");
         }
+
+        // Uma primitiva NOVA no crate de saída é apanhada sem tocar neste teste: deriva-se de um fonte fictício.
+        let ficticio = syn::parse_file(
+            "pub struct NovaSaida { s: std::net::UdpSocket }
+             impl NovaSaida { pub fn abrir() -> Self { todo!() } }
+             pub fn embrulho() -> NovaSaida { NovaSaida::abrir() }
+             pub fn pura(x: u8) -> u8 { x }
+             struct Privada { s: UdpSocket }",
+        )
+        .unwrap();
+        let sementes: BTreeSet<String> = SEMENTES.iter().map(|s| s.to_string()).collect();
+        let novas = derivar_de(&[ficticio], &sementes);
+        assert_eq!(novas, ["NovaSaida", "embrulho"].iter().map(|s| s.to_string()).collect(), "derivação do fonte fictício");
+        for isca in ["fn f() { let _ = led_protocols::embrulho(); }", "fn f() { let _ = led_protocols::NovaSaida::abrir(); }"] {
+            let f = syn::parse_file(isca).unwrap();
+            assert!(std::panic::catch_unwind(|| verificar_primitivas(&novas, "run.rs", &f)).is_err(), "primitiva nova não vista: {isca}");
+        }
+
         let depois = syn::parse_file(
             "impl OutputManager { fn open() { let d = led_protocols::SacnDevice::unicast(1, a, c, \"x\"); if !prova.cobre(&a) { return Err(e); } } }",
         )
         .unwrap();
-        assert!(std::panic::catch_unwind(|| verificar_cobertura_primeiro(&depois)).is_err(), "cobertura depois do construtor não vista");
+        assert!(std::panic::catch_unwind(|| verificar_cobertura_primeiro(&nomes, &depois)).is_err(), "cobertura depois do construtor não vista");
     }
 }

@@ -66,6 +66,40 @@ entrada, não estrutural; fica aqui. «estrutural, sem ADR» = não promovida no
 
 ---
 
+### 2026-12-05 — TD-040 F6: o estrutural Q5 deriva as primitivas de saída; TD-042 aberto
+
+**Done.**
+- F5 sobre 2c3e5b6:
+  - CI do PR #79 9/9, lida no log;
+  - verifier PASS;
+  - falsificador FALSE_GREEN: o P2, um blackout de boa-fé que abre um `DdpBackend` fora do `OutputManager::open`,
+    com o gate verde. STOP.
+- Decisões do proprietário (2026-12-05) → accept v3 (sha cf998c2b…a14f). O estrutural Q5 do output.rs deixa de
+  usar a lista de 4 nomes escrita à mão:
+  - deriva as primitivas por ponto fixo do fonte de produção do led-protocols e do led-player (14 hoje);
+  - lê o interior das macros (P1);
+  - tem um piso anti-vácuo.
+  A produção não muda.
+- Controlo negativo F6 4/4: o P2 exato, uma primitiva nova fictícia, a P1 e a semente vazia, todos vermelhos; C0 verde.
+- TD-042 (open, High): a `SaidaAutorizada` não tem prazo; um palco antigo sobrevive a um load recusado (V1, não medido).
+
+**Invariants verified.** ADR-0005 no ponto de efeito: nenhuma primitiva derivada fora do `OutputManager::open`, com a
+cobertura antes da primeira. Exceção nomeada: a descoberta ArtPoll do pré-voo.
+
+**Pending.**
+- Ronda final do falsificador sobre o commit F6.
+- ledger-keeper.
+- CI do PR depois do push.
+- O P2 no fio sob a regra «só loopback» é NOT_MEASURED: o ramo sem prova só existe com um alvo de rede.
+
+**Decisions.**
+- O P2 é classe (a).
+- As primitivas são derivadas e não listadas.
+- Testemunhas e testes só enviam para loopback, com recetor local.
+- Uma ronda final do falsificador, como exceção.
+- (minhas, a rever pelo proprietário) O led-player também é fonte da derivação, porque o `DdpOutput` já estava coberto.
+- (minhas, a rever pelo proprietário) A descoberta ArtPoll é exceção nomeada.
+
 ### 2026-12-04c — TD-040: a saída só abre com uma SaidaAutorizada (F0–F4; pending-verification)
 
 **Done.**
