@@ -303,6 +303,21 @@ fn resumo_info(json: &str) -> String {
     format!("ver {} · arch {} · freeheap {} · uptime {} s", g("ver"), g("arch"), g("freeheap"), g("uptime"))
 }
 
+/// **TD-040 / TD-041, opção (a) do proprietário (P3):** a saída do hwcheck também exige a prova de rede. Alvos todos
+/// em loopback → `so_loopback`; senão, a guarda REAL. Sobre WiFi ativo (ou sonda falhada) o hwcheck RECUSA medir até o
+/// TD-041 trazer a flag explícita de medição (origem `Medicao`).
+fn abrir_com_prova(cfg: OutputConfig) -> Result<OutputManager, String> {
+    let alvos = cfg.enderecos();
+    let prova = match led_hal::SaidaAutorizada::so_loopback(&alvos) {
+        Some(p) => p,
+        None => {
+            let (medido, prova) = led_hal::WifiBlockGuard::real().autorizar(&alvos).em_partes();
+            prova.ok_or_else(|| format!("sem prova de rede ({medido:?}) — o hwcheck nao mede sobre WiFi ate ao TD-041"))?
+        }
+    };
+    OutputManager::open(cfg, &prova).map_err(|e| e.to_string())
+}
+
 /// Envia frames reais e confirma **no próprio controlador** que foram aceites.
 fn medir_aceitacao(
     perfil: &led_hardware_profile::HardwareProfile,
@@ -315,7 +330,7 @@ fn medir_aceitacao(
         Ok(c) => c,
         Err(e) => return Veredito::NaoMedido(format!("configuracao: {e}")),
     };
-    let om = match OutputManager::open(cfg) {
+    let om = match abrir_com_prova(cfg) {
         Ok(o) => o,
         Err(e) => return Veredito::NaoMedido(format!("abrir saida: {e}")),
     };
@@ -362,7 +377,7 @@ fn medir_heartbeat(
         Ok(c) => c,
         Err(e) => return Veredito::NaoMedido(format!("configuracao: {e}")),
     };
-    let om = match OutputManager::open(cfg) {
+    let om = match abrir_com_prova(cfg) {
         Ok(o) => o,
         Err(e) => return Veredito::NaoMedido(format!("abrir saida: {e}")),
     };
@@ -406,7 +421,7 @@ fn medir_queda_de_cabo(
         Ok(c) => c,
         Err(e) => return Veredito::NaoMedido(format!("configuracao: {e}")),
     };
-    let om = match OutputManager::open(cfg) {
+    let om = match abrir_com_prova(cfg) {
         Ok(o) => o,
         Err(e) => return Veredito::NaoMedido(format!("abrir saida: {e}")),
     };

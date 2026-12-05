@@ -25,7 +25,7 @@ use crate::loader::LoadError;
 use crate::output::{OutputConfig, OutputManager};
 use crate::source::FrameSource;
 use led_daemon::State;
-use led_hal::Heartbeat;
+use led_hal::{Heartbeat, SaidaAutorizada};
 
 /// Período do keep-alive, em ms.
 ///
@@ -58,23 +58,42 @@ pub struct Stage {
     last_sent_ms: Option<u64>,
 }
 
+/// **Um palco preparado e ainda fechado** (TD-040): a fonte aberta e a saída resolvida, **sem nenhum socket**. É o
+/// que o pré-voo lê; só [`Preparado::abrir`], com a prova que o pré-voo emitiu, o transforma num [`Stage`].
+pub struct Preparado {
+    source: FrameSource,
+    cfg: OutputConfig,
+}
+
+impl Preparado {
+    /// A saída resolvida — os alvos que a prova terá de cobrir.
+    pub fn config(&self) -> &OutputConfig {
+        &self.cfg
+    }
+
+    /// Abre a saída com a prova de rede. Um alvo que a prova não cobre é recusado antes de qualquer socket.
+    pub fn abrir(self, prova: &SaidaAutorizada) -> Result<Stage, String> {
+        let output = OutputManager::open(self.cfg, prova).map_err(|e| format!("saída: {e}"))?;
+        Ok(Stage { source: self.source, output, heartbeat: Heartbeat::new(), last_sent_ms: None })
+    }
+}
+
 impl Stage {
-    /// Abre a fonte e a saída para um show concreto.
+    /// Prepara a fonte e a saída para um show concreto — **sem abrir a saída** (TD-040).
     ///
     /// O `pixel_count` vem do **show**, não da CLI: a saída é dimensionada pelo artefato que
     /// vai tocar, e um número escrito à mão seria mais uma oportunidade de discordar dele.
     /// `profile` **não é opcional**: sem ele o daemon teria de adivinhar ordem de canais,
     /// universos e MTU — e adivinhar errado acende a cor errada na fita.
-    pub fn open(
+    pub fn preparar(
         show_path: &str,
         outputs: &[String],
         profile: &led_hardware_profile::HardwareProfile,
-    ) -> Result<Self, String> {
+    ) -> Result<Preparado, String> {
         let source = FrameSource::open(show_path).map_err(|e: LoadError| e.to_string())?;
         let cfg =
             OutputConfig::resolve_muitos(profile, outputs, source.pixel_count as usize)?;
-        let output = OutputManager::open(cfg).map_err(|e| format!("saída: {e}"))?;
-        Ok(Self { source, output, heartbeat: Heartbeat::new(), last_sent_ms: None })
+        Ok(Preparado { source, cfg })
     }
 
     pub fn output(&self) -> &OutputManager {
@@ -150,8 +169,9 @@ mod tests {
         let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
         sock.set_read_timeout(Some(std::time::Duration::from_millis(200))).unwrap();
         let perfil = crate::output::profile_by_name("esp32-poe-wled-ddp").unwrap();
-        let st =
-            Stage::open(&path, &[sock.local_addr().unwrap().to_string()], &perfil).unwrap();
+        let prep = Stage::preparar(&path, &[sock.local_addr().unwrap().to_string()], &perfil).unwrap();
+        let prova = SaidaAutorizada::so_loopback(&prep.config().enderecos()).expect("alvo em loopback");
+        let st = prep.abrir(&prova).unwrap();
         (st, sock, path)
     }
 
@@ -275,7 +295,9 @@ mod tests {
         let path = escrever("stage_f.lumyx", &[(0, 3)], 4);
         // Porta 1 em loopback: `sendto` falha de forma reprodutível em macOS/Linux.
         let perfil = crate::output::profile_by_name("esp32-poe-wled-ddp").unwrap();
-        let mut st = Stage::open(&path, &["127.0.0.1:1".to_string()], &perfil).unwrap();
+        let prep = Stage::preparar(&path, &["127.0.0.1:1".to_string()], &perfil).unwrap();
+        let prova = SaidaAutorizada::so_loopback(&prep.config().enderecos()).expect("alvo em loopback");
+        let mut st = prep.abrir(&prova).unwrap();
         let r = st.on_tick(State::Playing, 0, 0);
         assert!(matches!(r, StageTick::Failed(_)) || matches!(r, StageTick::Sent { .. }));
         // Seja qual for o veredito do SO, a contabilidade fecha: nada desaparece.

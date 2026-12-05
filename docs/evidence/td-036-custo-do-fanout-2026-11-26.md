@@ -1,6 +1,6 @@
 # TD-036 — o veredito de tempo do custo_do_fanout sai da CI; a CI corre só os asserts de alocação
 git-hash: b4c3b7a
-watched: crates/led-daemon-bin/tests/custo_do_fanout.rs sha256:56767d08dc88326c1791b2748aae71c1af390cf8cf76295436e32fef5de6063e
+watched: crates/led-daemon-bin/tests/custo_do_fanout.rs sha256:0e8044524c0879cf800fd40e386c0035d66cfcc1cc0a3847badd373f8680559b
 data: 2026-11-26
 
 # PORQUE EXISTE
@@ -25,18 +25,11 @@ data: 2026-11-26
 
 ## 1. CI — os 4 jobs, o teste da CI passa e o gate de tempo está ignored
 --- prova ---
-test (ubuntu-24.04)	Test	2026-11-26T18:15:44.3957121Z test o_custo_do_fanout_em_tempo_nao_cresce_superlinearmente ... ignored, gate de performance manual (TD-036): razão de tempo de parede, fora da CI
-test (ubuntu-24.04)	Test	2026-11-26T18:15:45.1341688Z test o_custo_do_fanout_e_medido_e_as_alocacoes_sao_exactas ... ok
-test (ubuntu-24.04)	Test	2026-11-26T18:15:45.1342267Z test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.74s
-test (macos-26)	Test	2026-11-26T18:15:51.5133100Z test o_custo_do_fanout_em_tempo_nao_cresce_superlinearmente ... ignored, gate de performance manual (TD-036): razão de tempo de parede, fora da CI
-test (macos-26)	Test	2026-11-26T18:15:52.8584030Z test o_custo_do_fanout_e_medido_e_as_alocacoes_sao_exactas ... ok
-test (macos-26)	Test	2026-11-26T18:15:52.8585800Z test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.35s
-test (ubuntu-24.04)	UNKNOWN STEP	2026-11-26T18:20:41.0078772Z test o_custo_do_fanout_em_tempo_nao_cresce_superlinearmente ... ignored, gate de performance manual (TD-036): razão de tempo de parede, fora da CI
-test (ubuntu-24.04)	UNKNOWN STEP	2026-11-26T18:20:42.5647692Z test o_custo_do_fanout_e_medido_e_as_alocacoes_sao_exactas ... ok
-test (ubuntu-24.04)	UNKNOWN STEP	2026-11-26T18:20:42.5649053Z test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.56s
-test (macos-26)	UNKNOWN STEP	2026-11-26T18:20:42.7703170Z test o_custo_do_fanout_em_tempo_nao_cresce_superlinearmente ... ignored, gate de performance manual (TD-036): razão de tempo de parede, fora da CI
-test (macos-26)	UNKNOWN STEP	2026-11-26T18:20:44.1790040Z test o_custo_do_fanout_e_medido_e_as_alocacoes_sao_exactas ... ok
-test (macos-26)	UNKNOWN STEP	2026-11-26T18:20:44.1791140Z test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.41s
+```
+     Running tests/custo_do_fanout.rs (<target>/debug/deps/custo_do_fanout-2bc059c150216e75)
+test o_custo_do_fanout_e_medido_e_as_alocacoes_sao_exactas ... ok
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.84s
+```
 --- fim da prova ---
 
 ## 2. Controlos negativos (locais, macOS arm64, sobre cópia; ~/lumyx-evidence/2026-11-26-td-fanout/)
@@ -53,3 +46,23 @@ NEG: assertion `left == right` failed: 5 alvos têm de custar exactamente 5 aloc
 # «leituras=0») — TD-038; verde na tentativa 2 (job 140106749132). Os dois jobs que este TD exige
 # (ubuntu-24.04 e macos-26) estão verdes na tentativa 1. O critério 8/8 da main foi substituído por
 # decisão do proprietário (2026-11-26).
+
+## Regenerado na F3 do TD-040 (2026-12-04; regra 3 do audit_gate; P6: evidência LOCAL, macOS x86_64, conta como
+## prova só depois da CI do PR). A única mudança em custo_do_fanout.rs: `OutputManager::open(cfg)` passa a
+## `OutputManager::open(cfg, &prova)` com `SaidaAutorizada::so_loopback` (o alvo é loopback) — o ponto de efeito do
+## ADR-0005. Os asserts de alocação e de tempo não mudaram. A região de prova acima é desta corrida local (gates da F3,
+## ~/lumyx-evidence/2026-12-04-td040/F3/gates/test.log). Nota: numa corrida local da F2 SOB CARGA este teste deu
+## 0.01 alocações/frame (TD-DRAFT em ~/lumyx-evidence/2026-12-04-td040/F2/ocorrencia-fanout/; 20/20 verde sem carga).
+# A região de prova anterior (CI de 2026-11-26, substituída) era:
+#   test (ubuntu-24.04)	Test	2026-11-26T18:15:44.3957121Z test o_custo_do_fanout_em_tempo_nao_cresce_superlinearmente ... ignored, gate de performance manual (TD-036): razão de tempo de parede, fora da CI
+#   test (ubuntu-24.04)	Test	2026-11-26T18:15:45.1341688Z test o_custo_do_fanout_e_medido_e_as_alocacoes_sao_exactas ... ok
+#   test (ubuntu-24.04)	Test	2026-11-26T18:15:45.1342267Z test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.74s
+#   test (macos-26)	Test	2026-11-26T18:15:51.5133100Z test o_custo_do_fanout_em_tempo_nao_cresce_superlinearmente ... ignored, gate de performance manual (TD-036): razão de tempo de parede, fora da CI
+#   test (macos-26)	Test	2026-11-26T18:15:52.8584030Z test o_custo_do_fanout_e_medido_e_as_alocacoes_sao_exactas ... ok
+#   test (macos-26)	Test	2026-11-26T18:15:52.8585800Z test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.35s
+#   test (ubuntu-24.04)	UNKNOWN STEP	2026-11-26T18:20:41.0078772Z test o_custo_do_fanout_em_tempo_nao_cresce_superlinearmente ... ignored, gate de performance manual (TD-036): razão de tempo de parede, fora da CI
+#   test (ubuntu-24.04)	UNKNOWN STEP	2026-11-26T18:20:42.5647692Z test o_custo_do_fanout_e_medido_e_as_alocacoes_sao_exactas ... ok
+#   test (ubuntu-24.04)	UNKNOWN STEP	2026-11-26T18:20:42.5649053Z test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.56s
+#   test (macos-26)	UNKNOWN STEP	2026-11-26T18:20:42.7703170Z test o_custo_do_fanout_em_tempo_nao_cresce_superlinearmente ... ignored, gate de performance manual (TD-036): razão de tempo de parede, fora da CI
+#   test (macos-26)	UNKNOWN STEP	2026-11-26T18:20:44.1790040Z test o_custo_do_fanout_e_medido_e_as_alocacoes_sao_exactas ... ok
+#   test (macos-26)	UNKNOWN STEP	2026-11-26T18:20:44.1791140Z test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.41s

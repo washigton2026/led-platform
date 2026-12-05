@@ -63,7 +63,7 @@ impl Hal {
     /// ```ignore
     /// use led_hal::{Hal, WifiBlockGuard};
     ///
-    /// let hal = Hal::with_guard(layout, devices, WifiBlockGuard);
+    /// let hal = Hal::with_guard(layout, devices, WifiBlockGuard::real());
     /// hal.check_network().expect("WiFi must be disabled before show start");
     /// ```
     pub fn with_guard(
@@ -235,7 +235,7 @@ mod tests {
     fn hal_with_guard_wifi_block_does_not_panic() {
         // WifiBlockGuard returns Ok or a typed error — never panics.
         let (layout, sim) = minimal_layout_and_device();
-        let hal = Hal::with_guard(layout, vec![sim], WifiBlockGuard);
+        let hal = Hal::with_guard(layout, vec![sim], WifiBlockGuard::real());
         let result = hal.check_network();
         match result {
             Ok(()) => { /* no Wi-Fi active or not detectable */ }

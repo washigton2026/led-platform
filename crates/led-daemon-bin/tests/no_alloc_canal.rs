@@ -83,7 +83,7 @@ fn abrir() -> (OutputManager, UdpSocket) {
     s.set_nonblocking(true).unwrap();
     let cfg = OutputConfig::resolve(&perfil(), &s.local_addr().unwrap().to_string(), PX)
         .expect("resolver");
-    (OutputManager::open(cfg).expect("abrir saída"), s)
+    ({ let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.expect("abrir saída"), s)
 }
 
 /// Corre `f` com a janela de medição aberta e devolve quantas alocações aconteceram.

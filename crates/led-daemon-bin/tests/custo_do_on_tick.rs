@@ -144,7 +144,9 @@ fn medir() -> Medida {
     };
 
     let profile = profile_by_name("esp32-poe-wled-ddp").expect("preset do catálogo");
-    let mut stage = Stage::open(&path, &[alvo], &profile).expect("abrir palco");
+    let prep = Stage::preparar(&path, &[alvo], &profile).expect("preparar palco");
+    let prova = led_hal::SaidaAutorizada::so_loopback(&prep.config().enderecos()).expect("alvo em loopback");
+    let mut stage = prep.abrir(&prova).expect("abrir palco");
 
     let mut pos = 0u64;
     let mut agora = 0u64;

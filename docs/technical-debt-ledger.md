@@ -2522,9 +2522,9 @@ review_by: 2026-12-31
 td_id:     TD-040
 title:     "O pré-voo do daemon pode ser saltado por uma regressão no run.rs sem que os testes reprovem: filtrar a saída do palco antes do `preflight` (K8–K11 da ronda 8d do falsificador R8.5c) deixa o pré-voo vácuo e o show arma e toca com WiFi ativo, com o gate inteiro verde"
 severity:  High
-status:    open
+status:    pending-verification
 origin:    "Falsificador R8.5c v3, ronda 8d sobre abe35b8 (2026-11-29, ~/lumyx-evidence/2026-11-28-td029/r8d/FALSIFIER.md, sha256 6450d2d4…c343): FALSE_GREEN, 4 DENTRO da classe (a). Declarado como dívida pelo proprietário (decisão A, accept v3 adenda 3, sha256 46e17512…598e): o ciclo de mutações do TD-029 para e o R8.5c entra no #47 com estes 4 abertos. Área do ADR-0005."
-source_files: crates/led-daemon-bin/src/run.rs, crates/led-daemon-bin/src/preflight.rs, crates/led-hal/src/network_guard.rs
+source_files: crates/led-hal/src/network_guard.rs, crates/led-hal/src/saida_autorizada.rs, crates/led-daemon-bin/src/output.rs, crates/led-daemon-bin/src/stage.rs, crates/led-daemon-bin/src/run.rs, crates/led-daemon-bin/src/preflight.rs
 context: |
   O código atual está certo: no abe35b8, o binário real com o en0 ativo recusa (`network_refused`) em todos os
   cenários abaixo. O que falta é força dos testes: estas mutações do run.rs passam o gate inteiro (1262/0/10, clippy 0
@@ -2559,6 +2559,23 @@ falsification_required: |
   K8–K11 nas formas exatas da ronda 8d (r8d/runs/K8…K11/mutacao.diff) deixam de compilar (`error[E`) ou ficam vermelhos
   por `panicked at`; o mesmo para G1L/G1F/G1M/G1A/G1I (ronda 8c) e para um filtro novo sobre qualquer campo da Config.
   Controlo negativo: uma saída de rede aberta sem a prova não compila.
+fix_ref:   "Ramo fix/td-040-saida-autorizada (base 8016111), accept v2 sha 3667955a…e76c + plano sha 96e3d09d…c1ce, aprovados pelo proprietário a 2026-12-04 (P1–P6). F1 fd700da: led-hal emite a SaidaAutorizada (campos privados; autorizar/autorizar_com_override com um só check; so_loopback pura; WifiActive nunca emite; ProbeUnavailable só com o override), sonda injetável (com_sysfs/com_comandos/nao_suportada, proibidas em produção por estrutural do workspace), AssumeNoWifi movido para o led-hal. F2 f32f032: &WifiBlockGuard concreto no pré-voo e no run.rs (FM1/G1* → E0308); os estruturais G1 da adenda 2 substituídos por «zero PermissiveGuard / dyn NetworkGuard / impl NetworkGuard na produção do led-daemon-bin» (P2). F3 504d1db: OutputManager::open(cfg, &prova) recusa um alvo não coberto antes de qualquer socket; Stage::preparar + Preparado::abrir; preparar → pré-voo → abrir nos 3 caminhos; network_ok = há prova (P5); D1 alterada (Q4); hwcheck opção (a) (P3). ADR-0005 Emenda 1 (F4, para revisão)."
+evidence_ref: docs/evidence/td-040-saida-autorizada-2026-12-04.md
+required_test: a_saida_so_abre_os_alvos_que_a_prova_cobre
+negative_control: |
+  Por fatia, em cópias git archive do commit, um CARGO_TARGET_DIR por variante, binários com sha distinto (evidence_ref §3):
+  F1 9/9 (prova fabricada → E0451; PermissiveGuard.autorizar → E0599; derive Clone, any/all, emissão com ProbeFailed
+  sem flag ou com WifiActive, fonte injetada e token fora do parser em produção → vermelhos); F2 6/6 (FM1, G1M, G1L →
+  E0308; dyn NetworkGuard e fonte injetada → estruturais); F3 8/8 (sem cobertura → required_test; cobertura depois do
+  construtor e SacnDevice no run.rs → estrutural Q5; palco sem prova → E0061; prova fabricada → E0451; D1 revertida e
+  prova com WifiActive → tabela + coerência). C0 verde em cada fatia.
+pending_gate: |
+  1. F5 (plano): lumyx-verifier sobre o HEAD do ramo; lumyx-falsifier com a fronteira «nenhum socket de saída para um
+     alvo de rede sem uma SaidaAutorizada que o cubra, no led-daemon-bin» — K8–K11, FM1 e G1* REEXPRESSOS sobre o
+     código novo; no máximo 1 ronda (+1 repetição se interrompida); DENTRO da classe (a) → STOP sem corrigir;
+     lumyx-ledger-keeper.
+  2. CI do PR lida job a job (ubuntu-24.04, macos-26, windows-2025 incluídos): o required_test «... ok» e a contagem.
+  3. Merge pelo proprietário e CI da main lida job a job. Só então closed, com a evidência de CI na região de prova.
 review_required: "Mudanças a crates/led-hal/src/network_guard.rs, crates/led-daemon-bin/src/run.rs, crates/led-daemon-bin/src/preflight.rs e ao ADR-0005 exigem revisão do proprietário antes do merge: o required_fix toca o led-hal (produção) e o ADR-0005, e o review_required do TD-029 cai quando o TD-029 fechar. Declarado, não imposto por ferramenta: sem CODEOWNERS (decisão do proprietário, 2026-11-28)."
 review_by: 2026-12-31
 ```
@@ -2593,5 +2610,9 @@ falsification_required: |
   Com a guarda a reprovar (WiFi ativo ou sonda falhada): o player e o hwcheck não abrem socket para o alvo de rede
   (contador de binds, não ausência de frames). O hwcheck com a flag mede e o relatório diz `Medicao`; sem a flag, recusa.
   Controlo negativo: remover a chamada à guarda → vermelho.
+progress: |
+  2026-12-04 (TD-040 F3, 504d1db, opção (a) do proprietário — P3): o lumyx-hwcheck passou a abrir a saída só com uma
+  SaidaAutorizada (so_loopback, senão a WifiBlockGuard real): sobre WiFi ativo ou sonda falhada RECUSA medir
+  (Veredito::NaoMedido) até este TD trazer a flag explícita com origem `Medicao`. O led-player continua sem guarda.
 review_by: 2026-12-31
 ```

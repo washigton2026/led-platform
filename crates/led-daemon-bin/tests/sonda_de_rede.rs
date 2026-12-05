@@ -18,7 +18,7 @@ use led_daemon::ShowRuntime;
 use led_daemon_bin::preflight::{DevicePresence, Presence};
 use led_daemon_bin::run::{run_com, run_with_control_com};
 use led_daemon_bin::{descriptor_from_path, Config, ControlPlane, Integrity, Journal, Server, SystemPacer};
-use led_hal::{NetworkGuard, NetworkPolicyError};
+use led_hal::{NetworkPolicyError, WifiBlockGuard};
 use led_show_recorder::{ShowRecord, ShowWriter};
 use std::io::{BufRead, BufReader, Write};
 use std::net::IpAddr;
@@ -30,43 +30,37 @@ use std::time::{Duration, Instant};
 const ALVO: &str = "192.0.2.10";
 const PRESET: &str = "esp32-poe-wled-ddp";
 
-struct SondaFalhada;
-impl NetworkGuard for SondaFalhada {
-    fn check(&self) -> Result<(), NetworkPolicyError> {
-        Err(NetworkPolicyError::ProbeFailed {
-            probe: "sysfs /sys/class/net",
-            // Aspas e barra de propósito: o erro do SO chega ao journal ESCAPADO (MC8a).
-            error: r#"read_dir "/sys/class/net": permission denied \ eacces"#.into(),
-        })
-    }
-    fn name(&self) -> &'static str {
-        "sonda-falhada"
-    }
+/// **TD-040 (Q6, Q8 (i)): a guarda é sempre a `WifiBlockGuard`**, com a sonda injetada por `com_comandos`: o
+/// `networksetup` injetado devolve o resultado do caso (o `probe_macos_com` propaga-o sem o tocar) e `Ok(())` são zero
+/// portas Wi-Fi. Substitui as antigas guardas falsas (`SondaFalhada`, `WifiAtivo`, `SondaOk`, `GuardaFixa`,
+/// `GuardaEmSequencia`, `SondaFalhadaReal`) com os MESMOS payloads; o nome passa a ser o da guarda injetada.
+fn injetada(r: Result<(), NetworkPolicyError>) -> WifiBlockGuard {
+    WifiBlockGuard::com_comandos(Arc::new(move || r.clone().map(|()| String::new())), Arc::new(|_: &str| None))
 }
 
-struct WifiAtivo;
-impl NetworkGuard for WifiAtivo {
-    fn check(&self) -> Result<(), NetworkPolicyError> {
-        Err(NetworkPolicyError::WifiActive { interfaces: vec!["en0".into()] })
-    }
-    fn name(&self) -> &'static str {
-        "wifi-ativo"
-    }
+/// O nome da guarda injetada por comandos (led-hal).
+const INJETADA: &str = "WifiBlockGuard [sonda injetada: comandos macOS]";
+
+/// Uma guarda injetada com vida `'static` (o laço do daemon corre noutra thread).
+fn estatica(r: Result<(), NetworkPolicyError>) -> &'static WifiBlockGuard {
+    Box::leak(Box::new(injetada(r)))
 }
 
-struct SondaOk;
-impl NetworkGuard for SondaOk {
-    fn check(&self) -> Result<(), NetworkPolicyError> {
-        Ok(())
-    }
-    fn name(&self) -> &'static str {
-        "sonda-ok"
-    }
+/// A sonda falhada, com aspas e barra de propósito: o erro do SO chega ao journal ESCAPADO (MC8a).
+fn falhada() -> &'static WifiBlockGuard {
+    estatica(Err(NetworkPolicyError::ProbeFailed {
+        probe: "sysfs /sys/class/net",
+        error: r#"read_dir "/sys/class/net": permission denied \ eacces"#.into(),
+    }))
 }
 
-static FALHADA: SondaFalhada = SondaFalhada;
-static OK: SondaOk = SondaOk;
-static WIFI: WifiAtivo = WifiAtivo;
+fn wifi() -> &'static WifiBlockGuard {
+    estatica(Err(NetworkPolicyError::WifiActive { interfaces: vec!["en0".into()] }))
+}
+
+fn ok() -> &'static WifiBlockGuard {
+    estatica(Ok(()))
+}
 
 struct Presente;
 impl DevicePresence for Presente {
@@ -139,14 +133,14 @@ struct Daemon {
 
 impl Daemon {
     fn subir(nome: &str, c: Config, inicial: Option<String>) -> Self {
-        Self::subir_com(nome, c, inicial, &FALHADA)
+        Self::subir_com(nome, c, inicial, falhada())
     }
 
     fn subir_com(
         nome: &str,
         c: Config,
         inicial: Option<String>,
-        guarda: &'static (dyn NetworkGuard + Sync),
+        guarda: &'static WifiBlockGuard,
     ) -> Self {
         Self::subir_com_presenca(nome, c, inicial, guarda, &Presente)
     }
@@ -155,7 +149,7 @@ impl Daemon {
         nome: &str,
         c: Config,
         inicial: Option<String>,
-        guarda: &'static (dyn NetworkGuard + Sync),
+        guarda: &'static WifiBlockGuard,
         presenca: &'static (dyn DevicePresence + Sync),
     ) -> Self {
         let sock = std::env::temp_dir().join(format!("lumyx-td029-{nome}-{}.sock", std::process::id()));
@@ -336,12 +330,17 @@ fn esperar_ticks(d: &Daemon, n: u64) {
 
 /// Depois de um `load` recusado: deixa o laço correr 40 ticks e afirma, pelo `status`, que NENHUM
 /// quadro saiu (MIPC5: quadros enviados contornando o runtime) — o fio, não só o estado.
+///
+/// TD-040: uma recusa já NÃO abre o palco (sem prova não há saída) — o `status` mostra `"outputs":[]`, mais forte do
+/// que «aberto com 0 quadros». Se um palco aparecer (uma regressão que o abra sem prova), os contadores continuam a
+/// ter de ser 0.
 fn nada_saiu_pelo_fio(d: &Daemon) {
     esperar_ticks(d, 40);
     let (mut s, mut r) = d.cliente();
     pedir(&mut s, &mut r, r#"{"v":1,"id":1,"cmd":"hello","client":"teste"}"#);
     let st = pedir(&mut s, &mut r, r#"{"v":1,"id":2,"cmd":"status"}"#);
-    assert!(st.contains(r#""frames":"#), "premissa: o palco está aberto e o status conta quadros: {st}");
+    assert!(st.contains(r#""outputs":"#), "premissa: o status traz o campo das saídas: {st}");
+    assert!(st.contains(r#""outputs":[]"#), "TD-040: um load recusado não abre o palco: {st}");
     for chave in [r#""frames":"#, r#""errors":"#] {
         for parte in st.split(chave).skip(1) {
             let n: u64 = parte.split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap();
@@ -376,7 +375,7 @@ fn arranque_sem_override_com_sonda_falhada_nao_toca() {
 #[test]
 fn wifi_ativo_com_flag_bloqueia_no_arranque_e_no_ipc() {
     let show = escrever("td029-wifi.lumyx");
-    let d = Daemon::subir_com("wifi-arranque", cfg(true, true), Some(show.clone()), &WIFI);
+    let d = Daemon::subir_com("wifi-arranque", cfg(true, true), Some(show.clone()), wifi());
     nada_saiu_pelo_fio(&d);
     let j = d.parar();
     formato_jsonl_exato(&j);
@@ -385,7 +384,7 @@ fn wifi_ativo_com_flag_bloqueia_no_arranque_e_no_ipc() {
     assert_eq!(contar(&j, "network_refused"), 1, "{j}");
     assert_eq!(contar(&j, "network_assumed_by_operator"), 0, "a flag não cobre WiFi ativo:\n{j}");
 
-    let d = Daemon::subir_com("wifi-ipc", cfg(true, false), None, &WIFI);
+    let d = Daemon::subir_com("wifi-ipc", cfg(true, false), None, wifi());
     let (mut s, mut r) = d.cliente();
     pedir(&mut s, &mut r, r#"{"v":1,"id":1,"cmd":"hello","client":"teste"}"#);
     let resp = pedir(&mut s, &mut r, &load(&show, 2));
@@ -548,14 +547,14 @@ fn a_flag_nao_vem_do_ambiente() {
 /// **Modo CLI (`run`, sem `--socket`), sem a flag e com a sonda falhada: não arma.** O `run` e o
 /// `run_with_control` são os dois chamadores do pré-voo (accept R5, item 3); até à ronda 2 do
 /// falsificador só o segundo tinha teste (MA1R: forçar o override aqui deixava a suite verde).
-fn correr_cli(nome: &str, assume_no_wifi: bool, guarda: &dyn NetworkGuard) -> String {
+fn correr_cli(nome: &str, assume_no_wifi: bool, guarda: &WifiBlockGuard) -> String {
     correr_cli_com_outcome(nome, assume_no_wifi, guarda).0
 }
 
 fn correr_cli_com_outcome(
     nome: &str,
     assume_no_wifi: bool,
-    guarda: &dyn NetworkGuard,
+    guarda: &WifiBlockGuard,
 ) -> (String, led_daemon_bin::Outcome) {
     let show = escrever(nome);
     let d = descriptor_from_path(&show, led_daemon::ShowId(1)).expect("show");
@@ -588,14 +587,14 @@ fn nao_armou_cli(j: &str) {
 
 #[test]
 fn modo_cli_sem_override_com_sonda_falhada_nao_arma() {
-    let (j, o) = correr_cli_com_outcome("td029-cli-sem.lumyx", false, &FALHADA);
+    let (j, o) = correr_cli_com_outcome("td029-cli-sem.lumyx", false, falhada());
     nao_armou_outcome(&o);
     assert_eq!(contar(&j, "network_probe_failed"), 1, "{j}");
     assert_eq!(contar(&j, "arm_refused"), 1, "sem a flag o modo CLI não arma:\n{j}");
     nao_armou_cli(&j);
     assert_eq!(contar(&j, "network_assumed_by_operator"), 0, "{j}");
     // Controlo positivo do mesmo oráculo: com a flag, arma e corre os 3 ticks.
-    let j = correr_cli("td029-cli-com.lumyx", true, &FALHADA);
+    let j = correr_cli("td029-cli-com.lumyx", true, falhada());
     assert_eq!(contar(&j, "arm_refused"), 0, "com a flag e a sonda falhada o modo CLI arma:\n{j}");
     formato_jsonl_exato(&j);
     assert_eq!(contar(&j, "network_assumed_by_operator"), 1, "{j}");
@@ -604,7 +603,7 @@ fn modo_cli_sem_override_com_sonda_falhada_nao_arma() {
 /// **Modo CLI: WiFi ativo bloqueia SEMPRE, com a flag** (MD2R).
 #[test]
 fn modo_cli_wifi_ativo_com_flag_nao_arma() {
-    let (j, o) = correr_cli_com_outcome("td029-cli-wifi.lumyx", true, &WIFI);
+    let (j, o) = correr_cli_com_outcome("td029-cli-wifi.lumyx", true, wifi());
     nao_armou_outcome(&o);
     assert_eq!(contar(&j, "network_refused"), 1, "{j}");
     assert_eq!(contar(&j, "arm_refused"), 1, "WiFi ativo + flag: o modo CLI não pode armar:\n{j}");
@@ -713,10 +712,10 @@ fn o_binario_com_saida_consulta_a_guarda_real_nos_dois_modos() {
 /// no journal no modo CLI e em cada `load` IPC.
 #[test]
 fn flag_com_sonda_ok_deixa_o_aviso_sem_efeito_no_journal_nos_dois_caminhos() {
-    let j = correr_cli("td029-cli-ok.lumyx", true, &OK);
+    let j = correr_cli("td029-cli-ok.lumyx", true, ok());
     assert_eq!(contar(&j, "network_override_unused"), 1, "modo CLI:\n{j}");
     let show = escrever("td029-ipc-ok.lumyx");
-    let d = Daemon::subir_com("ipc-ok", cfg(true, false), None, &OK);
+    let d = Daemon::subir_com("ipc-ok", cfg(true, false), None, ok());
     let (mut s, mut r) = d.cliente();
     pedir(&mut s, &mut r, r#"{"v":1,"id":1,"cmd":"hello","client":"teste"}"#);
     let resp = pedir(&mut s, &mut r, &load(&show, 2));
@@ -730,7 +729,7 @@ fn flag_com_sonda_ok_deixa_o_aviso_sem_efeito_no_journal_nos_dois_caminhos() {
     assert_eq!(contar(&j, "network_override_unused"), 2, "um por load IPC (MC8c):\n{j}");
     // O terceiro caminho: o arranque do modo --socket (MC8b).
     let show = escrever("td029-arranque-ok.lumyx");
-    let d = Daemon::subir_com("arranque-ok", cfg(true, true), Some(show), &OK);
+    let d = Daemon::subir_com("arranque-ok", cfg(true, true), Some(show), ok());
     esperar_ticks(&d, 10);
     let j = d.parar();
     assert_eq!(contar(&j, "network_override_unused"), 1, "arranque com --socket:\n{j}");
@@ -767,24 +766,14 @@ fn aviso_no_arranque(args: &[&str]) {
     assert!(a_tempo, "o aviso tem de sair no arranque, com o processo ainda a correr ({args:?})");
 }
 
-/// Guarda que devolve um resultado fixo, com um nome à escolha (os REAIS incluídos — N2, N4).
-struct GuardaFixa(Result<(), NetworkPolicyError>, &'static str);
-impl NetworkGuard for GuardaFixa {
-    fn check(&self) -> Result<(), NetworkPolicyError> {
-        self.0.clone()
-    }
-    fn name(&self) -> &'static str {
-        self.1
-    }
-}
-
 /// O que cada variante × flag TEM de fazer — escrito à mão (D1–D3, ADR-0005), não recalculado
 /// pelo decisor: comparar com `decidir_rede` era tautológico (ronda 11).
 fn arma_esperado(r: &Result<(), NetworkPolicyError>, flag: bool) -> bool {
     match r {
         Ok(()) => true,
         Err(NetworkPolicyError::WifiActive { .. }) => false,
-        Err(NetworkPolicyError::ProbeUnavailable { .. }) => true,
+        // TD-040 (Q4): a D1 alterada — sem sonda bloqueia; o override afirma.
+        Err(NetworkPolicyError::ProbeUnavailable { .. }) => flag,
         Err(NetworkPolicyError::ProbeFailed { .. }) => flag,
     }
 }
@@ -808,14 +797,16 @@ fn o_efeito_no_cli_e_no_ipc_segue_a_tabela_com_textos_e_nomes_reais() {
     ] {
         resultados.push(Err(NetworkPolicyError::ProbeFailed { probe: pr, error: er.into() }));
     }
-    let nomes = ["WifiBlockGuard (WiFi-forbidden enforcement)", "guarda-fixa"];
+    // Até ao TD-040: 2 nomes (o real e um de teste). Com `&WifiBlockGuard` concreto (Q6) o nome não varia por tipo.
+    let nomes = [INJETADA];
     let show = escrever("td029-tabela.lumyx");
     let mut casos = 0;
     for (n, r) in resultados.into_iter().enumerate() {
         for flag in [false, true] {
             let esperado = arma_esperado(&r, flag);
-            let nome = nomes[(n + flag as usize) % 2];
-            let guarda: &'static GuardaFixa = Box::leak(Box::new(GuardaFixa(r.clone(), nome)));
+            let nome = nomes[(n + flag as usize) % nomes.len()];
+            let guarda = estatica(r.clone());
+            assert_eq!(led_hal::NetworkGuard::name(guarda), nome, "premissa: o nome da guarda injetada");
             // Modo CLI.
             let (j, o) = correr_cli_com_outcome(&format!("td029-tab-{n}-{flag}.lumyx"), flag, guarda);
             let armou = o.reason != led_daemon_bin::ExitReason::NeverStarted;
@@ -833,19 +824,18 @@ fn o_efeito_no_cli_e_no_ipc_segue_a_tabela_com_textos_e_nomes_reais() {
     assert_eq!(casos, 16, "8 resultados × 2 flags");
 }
 
-/// Guarda cujo resultado MUDA a cada consulta, pela ordem dada (a última repete-se).
-struct GuardaEmSequencia {
-    resultados: Vec<Result<(), NetworkPolicyError>>,
-    consultas: std::sync::atomic::AtomicUsize,
-}
-impl NetworkGuard for GuardaEmSequencia {
-    fn check(&self) -> Result<(), NetworkPolicyError> {
-        let i = self.consultas.fetch_add(1, Ordering::SeqCst);
-        self.resultados[i.min(self.resultados.len() - 1)].clone()
-    }
-    fn name(&self) -> &'static str {
-        "guarda-em-sequencia"
-    }
+/// Guarda cujo resultado MUDA a cada consulta, pela ordem dada (a última repete-se); devolve o contador de consultas.
+fn em_sequencia(resultados: Vec<Result<(), NetworkPolicyError>>) -> (&'static WifiBlockGuard, Arc<std::sync::atomic::AtomicUsize>) {
+    let consultas = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let c = Arc::clone(&consultas);
+    let g = WifiBlockGuard::com_comandos(
+        Arc::new(move || {
+            let i = c.fetch_add(1, Ordering::SeqCst);
+            resultados[i.min(resultados.len() - 1)].clone().map(|()| String::new())
+        }),
+        Arc::new(|_: &str| None),
+    );
+    (Box::leak(Box::new(g)), consultas)
 }
 
 /// **Uma decisão POR `load` (R7.1, N7):** dois `load` no MESMO daemon, com `unload` entre eles,
@@ -859,10 +849,7 @@ fn cada_load_decide_com_o_resultado_da_sua_propria_sonda() {
         ("ok-depois-falha", Ok(()), falhou(), true, false),
         ("falha-depois-ok", falhou(), Ok(()), false, true),
     ] {
-        let guarda: &'static GuardaEmSequencia = Box::leak(Box::new(GuardaEmSequencia {
-            resultados: vec![primeiro, segundo],
-            consultas: std::sync::atomic::AtomicUsize::new(0),
-        }));
+        let (guarda, consultas) = em_sequencia(vec![primeiro, segundo]);
         let d = Daemon::subir_com(&format!("por-load-{nome}"), cfg(false, false), None, guarda);
         let (mut s, mut r) = d.cliente();
         pedir(&mut s, &mut r, r#"{"v":1,"id":1,"cmd":"hello","client":"teste"}"#);
@@ -874,7 +861,7 @@ fn cada_load_decide_com_o_resultado_da_sua_propria_sonda() {
         assert!(u.contains(r#""ok":true"#), "{nome}: unload → {u}");
         let r2 = pedir(&mut s, &mut r, &load(&show, 4));
         let j = d.parar();
-        assert_eq!(guarda.consultas.load(Ordering::SeqCst), 2, "{nome}: uma consulta à guarda POR load:\n{j}");
+        assert_eq!(consultas.load(Ordering::SeqCst), 2, "{nome}: uma consulta à guarda POR load:\n{j}");
         assert_eq!(r2.contains(r#""ok":true"#), arma2, "{nome}: 2.º load → {r2}\n{j}");
         let ultima = if arma2 { "network_checked" } else { "network_probe_failed" };
         assert_eq!(j.lines().rfind(|l| l.contains("network_")).map(|l| l.contains(ultima)), Some(true),
@@ -897,17 +884,10 @@ impl DevicePresence for Indisponivel {
 static INDISPONIVEL: Indisponivel = Indisponivel;
 static PRESENTE: Presente = Presente;
 
-/// A guarda com o nome e o texto REAIS do D3 em Linux (network_guard.rs:255).
-struct SondaFalhadaReal;
-impl NetworkGuard for SondaFalhadaReal {
-    fn check(&self) -> Result<(), NetworkPolicyError> {
-        Err(NetworkPolicyError::ProbeFailed { probe: "sysfs /sys/class/net", error: "/sys/class/net not found".into() })
-    }
-    fn name(&self) -> &'static str {
-        "WifiBlockGuard (WiFi-forbidden enforcement)"
-    }
+/// A guarda com o texto REAL do D3 em Linux (network_guard.rs, `probe_sysfs`); o nome é o da guarda injetada (TD-040).
+fn falhada_real() -> &'static WifiBlockGuard {
+    estatica(Err(NetworkPolicyError::ProbeFailed { probe: "sysfs /sys/class/net", error: "/sys/class/net not found".into() }))
 }
-static FALHADA_REAL: SondaFalhadaReal = SondaFalhadaReal;
 
 /// 5 nós em TEST-NET-1 (RFC 5737): rede, não loopback, nunca um rig real.
 const RIG_E2E: [&str; 5] = ["192.0.2.11", "192.0.2.12", "192.0.2.13", "192.0.2.14", "192.0.2.15"];
@@ -968,7 +948,7 @@ fn o_rig_de_5_alvos_pelo_cli_e_pelo_ipc() {
             let mut rt = ShowRuntime::new();
             let mut pacer = SystemPacer::new();
             let parar = AtomicBool::new(false);
-            let o = run_com(&mut rt, &show, d, &c, &mut pacer, &mut jn, &parar, &FALHADA_REAL, *presenca);
+            let o = run_com(&mut rt, &show, d, &c, &mut pacer, &mut jn, &parar, falhada_real(), *presenca);
             let j = buf.texto();
             assert_eq!(chaves_de_pre_voo(&j), esperado, "CLI ov={ov} {chave_dev}:\n{j}");
             assert_eq!(o.reason != led_daemon_bin::ExitReason::NeverStarted, ov, "CLI arma sse o override: {o:?}\n{j}");
@@ -976,7 +956,7 @@ fn o_rig_de_5_alvos_pelo_cli_e_pelo_ipc() {
                 assert_eq!(contar(&j, "network_assumed_by_operator"), 0, "override fabricado (NV10):\n{j}");
             }
             // load por IPC.
-            let d = Daemon::subir_com_presenca(&format!("rig-{ov}-{n}"), cfg_rig(ov, false), None, &FALHADA_REAL, *presenca);
+            let d = Daemon::subir_com_presenca(&format!("rig-{ov}-{n}"), cfg_rig(ov, false), None, falhada_real(), *presenca);
             let (mut s, mut r) = d.cliente();
             pedir(&mut s, &mut r, r#"{"v":1,"id":1,"cmd":"hello","client":"teste"}"#);
             let resp = pedir(&mut s, &mut r, &load(&show, 2));
