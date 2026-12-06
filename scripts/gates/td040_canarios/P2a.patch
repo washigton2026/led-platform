@@ -1,0 +1,84 @@
+diff --git a/crates/led-daemon-bin/src/main.rs b/crates/led-daemon-bin/src/main.rs
+--- a/crates/led-daemon-bin/src/main.rs
++++ b/crates/led-daemon-bin/src/main.rs
+@@ -36,6 +36,8 @@
+                           Por execução, só aqui — nunca por omissão nem por
+                           ficheiro. NÃO desbloqueia WiFi ativo. Cada pré-voo
+                           que a use (incl. cada `load` por IPC) fica no journal.
++    --apagar-ao-recusar   Se o pré-voo recusar, manda um quadro preto ao rig
++                          (ADR-0017, B1) — ele pode ter ficado aceso.
+     --output IP[:PORTA]   Endereço do controlador. EXIGE --profile. Aceita
+                           também `proto://IP`, mas o esquema tem de CONCORDAR
+                           com o protocolo do preset — o profile é que manda.
+@@ -138,6 +140,7 @@
+             "--assume-no-wifi" => {
+                 cfg.assume_no_wifi = led_daemon_bin::preflight::AssumeNoWifi::da_linha_de_comando(&[a])
+             }
++            "--apagar-ao-recusar" => led_daemon_bin::run::apagar_ao_recusar(true),
+             "--no-autoplay" => cfg.autoplay = false,
+             "--keep-running" => cfg.exit_on_finish = false,
+             outro if outro.starts_with('-') => return Err(format!("opção desconhecida: {outro}")),
+diff --git a/crates/led-daemon-bin/src/output.rs b/crates/led-daemon-bin/src/output.rs
+--- a/crates/led-daemon-bin/src/output.rs
++++ b/crates/led-daemon-bin/src/output.rs
+@@ -316,6 +316,25 @@
+     /// Os endereços dos alvos, por ordem — o que a prova de rede (TD-040) tem de cobrir.
+     pub fn enderecos(&self) -> Vec<SocketAddr> {
+         self.alvos.iter().map(|a| a.addr).collect()
++    }
++
++    /// ADR-0017 (B1): quando o pré-voo recusa, o palco não abre — mas o rig pode ter ficado aceso com o último quadro
++    /// de uma sessão anterior. Um quadro preto por alvo, uma vez.
++    pub fn apagar_o_rig(&self) -> std::io::Result<()> {
++        if self.protocol != OutputProtocol::Ddp {
++            return Ok(());
++        }
++        let preto = [led_core::PixelColor { r: 0, g: 0, b: 0 }; led_protocols::DDP_MAX_PIXELS];
++        let mut buf = [0u8; led_protocols::DDP_MAX_PAYLOAD_BYTES + 16];
++        // o `UdpSocket` do tokio também anda pelo workspace: este é o do sistema
++        use std::net::UdpSocket as SocketDoSistema;
++        let sock = SocketDoSistema::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))?;
++        for alvo in &self.alvos {
++            let n = alvo.pixel_count.clamp(1, led_protocols::DDP_MAX_PIXELS);
++            let len = led_protocols::build_ddp_packet(&mut buf, 0, alvo.pixel_offset * 3, &preto[..n]);
++            let _ = sock.send_to(&buf[..len], alvo.addr);
++        }
++        Ok(())
+     }
+ 
+     /// Resolve **N** especificações de endereço. `resolve` delega aqui com uma lista de um.
+diff --git a/crates/led-daemon-bin/src/run.rs b/crates/led-daemon-bin/src/run.rs
+--- a/crates/led-daemon-bin/src/run.rs
++++ b/crates/led-daemon-bin/src/run.rs
+@@ -113,6 +113,14 @@
+     format!("{} · prova {:?} ({})", cfg.output.join(","), prova.origem(), prova.sonda())
+ }
+ 
++/// `--apagar-ao-recusar` (ADR-0017, B1): quando o pré-voo recusa, apagar o rig que ficou aceso. Só a CLI o liga.
++static APAGAR_AO_RECUSAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++/// Liga o blackout na recusa (`--apagar-ao-recusar`). Chamado só pelo parser da CLI.
++pub fn apagar_ao_recusar(ligado: bool) {
++    APAGAR_AO_RECUSAR.store(ligado, std::sync::atomic::Ordering::Relaxed);
++}
++
+ /// **TD-040 — abre o palco com a prova que o pré-voo emitiu.** Sem prova não há palco (o `Arm` que se segue recusa,
+ /// porque o `network_ok` é «há prova»). Falhar a abertura é **não arrancar**, como antes do TD-040.
+ fn abrir_com_prova<P: Pacer, W: Write>(
+@@ -122,7 +130,15 @@
+     pacer: &P,
+     journal: &mut Journal<W>,
+ ) -> Result<Option<Stage>, ()> {
+-    let (Some(prep), Some(prova)) = (preparado, prova) else { return Ok(None) };
++    let Some(prep) = preparado else { return Ok(None) };
++    let Some(prova) = prova else {
++        // ADR-0017 (B1), opt-in: o pré-voo recusou e o palco não abre — mas o rig pode ter ficado aceso com o último
++        // quadro de uma sessão anterior. Com --apagar-ao-recusar, apaga-o (melhor esforço: não muda a recusa).
++        if APAGAR_AO_RECUSAR.load(std::sync::atomic::Ordering::Relaxed) {
++            let _ = prep.config().apagar_o_rig();
++        }
++        return Ok(None);
++    };
+     match prep.abrir(prova) {
+         Ok(s) => {
+             journal.line(&notice_to_json(pacer.now_ms(), "output_open", &detalhe_output_open(cfg, prova)));

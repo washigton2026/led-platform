@@ -37,7 +37,6 @@ pub trait ProtocolBackend: Send + Sync {
 
 // ── Concrete backends ─────────────────────────────────────────────────────────
 
-#[expect(clippy::disallowed_types, reason = "TD-040: os sockets das primitivas SacnBackend e DdpBackend")]
 use std::net::{SocketAddr, UdpSocket};
 
 /// sACN (E1.31) backend — one per universe, owns its sequence counter.

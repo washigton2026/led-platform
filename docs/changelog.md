@@ -66,6 +66,28 @@ entrada, não estrutural; fica aqui. «estrutural, sem ADR» = não promovida no
 
 ---
 
+### 2026-12-06 — TD-040 F10: clippy 1.100.1 — os `expect` saem dos `use`; canários do clippy na CI; TD-027 regenerado
+
+**Done.**
+- A CI do #79 (a405548, run 47589864386) reprovou o clippy nos 3 SO: com rustc 1.100.1, os 5 `#[expect]` sobre um
+  `use std::net::{…}` do led-protocols ficaram por cumprir. Decisões do proprietário (2026-12-06) → accept v4 adenda 2
+  (sha 59533868…8027). O local passou ao stable da CI: rustc 1.100.1 (20ddd0171), clippy 0.1.100.
+- Medido no 1.100.1 ANTES de mexer: a sonda (todas as formas disparam; um `use` com chavetas deixou de disparar, um
+  `use` simples continua), P2…P2f vermelhos na linha da mutação, N-cobertura 41/41 e 15/15. Nenhuma forma escapou.
+- Os 6 `expect` sobre `use std::net::{…}` (5 do led-protocols e o do lumyx-hwcheck, que a CI não chegou a ver) saem.
+  Cada uso de socket já está num item com `expect`, por isso não há nenhum `expect` novo nem nenhum `allow`. Censo
+  71 → 65. Segundo defeito do 1.100.1, escondido na CI: `single_element_loop` no próprio gate (um `for` → `let`).
+- Passo «Clippy — canários do TD-040» no job `test` (Linux): `scripts/gates/td040_clippy_canarios.sh` aplica as 7
+  formas e as 2 sentinelas e exige que o clippy reprove cada uma (KB-016, ocorrência 3).
+- TD-027 regenerado (ci.yml novo); evidências do TD-034 e do TD-040 repinadas.
+
+**Invariants verified.** test exit 0, 110 bins, 1275/0/10; clippy -D warnings 0 no host e em x86_64-pc-windows-gnu;
+N-gate NG1–NG4 panicked; Miri audio-core 5/5.
+
+**Pending.**
+- Push pelo proprietário e CI do PR lida job a job (o passo novo só corre em Linux).
+- Avisos `cargo::unused_dependencies` do cargo 1.100 no integration-tests (não fatais; fora do âmbito).
+
 ### 2026-12-05 — TD-040 F9: P5 residual, exceção «só loopback», ADR-0005 Emenda 1 aprovada; TD-044 wontfix; KB-016
 
 **Done.**

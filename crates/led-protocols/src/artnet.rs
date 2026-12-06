@@ -6,7 +6,6 @@
 //! interoperate for discovery/conflict purposes. Note Art-Net stores the OpCode
 //! **little-endian** (unlike sACN's big-endian wire fields).
 
-#[expect(clippy::disallowed_types, reason = "TD-040: o socket do ArtPoll e do ArtNetDevice")]
 use std::net::{Ipv4Addr, UdpSocket};
 use std::time::{Duration, Instant};
 

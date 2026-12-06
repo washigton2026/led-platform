@@ -110,6 +110,7 @@ CI: **9 checks obrigatórios** na main (lidos pela API em 2026-11-28): `test (ub
   (TD-015).
 - Controlo negativo por variantes: cada variante no seu target, sha256 do binário distinto (KB-015).
 - clippy.toml de segurança: cada entrada com N-cobertura (uma sentinela prova que dispara); entradas inválidas são ignoradas em silêncio (KB-016).
+  O lint muda com o `stable`: os canários correm em cada CI (`scripts/gates/td040_clippy_canarios.sh`, job `test`, Linux); `expect` no item que usa o tipo, não num `use std::net::{…}` (no 1.100.1 o lint não dispara aí; o único `expect` num `use` que resta é o `use` simples do sender.rs).
 
 ## Regras de trabalho
 

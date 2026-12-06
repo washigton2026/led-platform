@@ -1,0 +1,61 @@
+diff --git a/crates/led-daemon-bin/src/lib.rs b/crates/led-daemon-bin/src/lib.rs
+--- a/crates/led-daemon-bin/src/lib.rs
++++ b/crates/led-daemon-bin/src/lib.rs
+@@ -32,6 +32,7 @@
+ pub mod journal;
+ pub mod loader;
+ pub mod output;
++pub mod sentinela;
+ pub mod pacer;
+ pub mod proto;
+ pub mod run;
+diff --git a/crates/led-daemon-bin/src/sentinela.rs b/crates/led-daemon-bin/src/sentinela.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/led-daemon-bin/src/sentinela.rs
+@@ -0,0 +1,45 @@
++//! N-cobertura (F8, accept v4 §3): cada entrada do clippy.toml do led-daemon-bin, uma vez (as `allow-invalid` não:
++//! o crate não depende do tokio nem do socket2). Nunca corre; existe só numa cópia, para o clippy.
++#![allow(unreachable_code, unused_variables, clippy::diverging_sub_expression)]
++pub fn sentinela(u: &std::net::UdpSocket) {
++    let _: Option<std::net::TcpStream> = None;
++    let _: Option<std::net::TcpListener> = None;
++    let _: Option<led_protocols::ArtNetDevice> = None;
++    let _: Option<led_protocols::SacnDevice> = None;
++    let _: Option<led_protocols::DdpDevice> = None;
++    let _: Option<led_protocols::RouterDevice> = None;
++    let _: Option<led_protocols::ParallelSender> = None;
++    let _: Option<led_protocols::DdpBackend> = None;
++    let _: Option<led_protocols::SacnBackend> = None;
++    let _: Option<led_protocols::UniverseState> = None;
++    let _: Option<led_protocols::RouteEntry> = None;
++    let _: Option<Box<dyn led_protocols::ProtocolBackend>> = None;
++    let _: Option<led_player::DdpOutput> = None;
++    let _ = std::net::UdpSocket::bind("127.0.0.1:0");
++    let _ = u.connect("127.0.0.1:9");
++    let _ = u.send(&[0]);
++    let _ = u.send_to(&[0], "127.0.0.1:9");
++    let _ = std::net::TcpStream::connect("127.0.0.1:9");
++    let _ = std::net::TcpStream::connect_timeout(&"127.0.0.1:9".parse().unwrap(), std::time::Duration::ZERO);
++    let _ = std::net::TcpListener::bind("127.0.0.1:0");
++    let _ = led_protocols::bind_sender(None);
++    let _ = led_protocols::discover_controllers(todo!(), todo!());
++    let _ = led_protocols::artnet::poll_conflicts(todo!(), todo!());
++    let _ = led_protocols::ArtNetDevice::unicast(todo!(), todo!());
++    let _ = led_protocols::ArtNetDevice::unicast_bound(todo!(), todo!(), todo!());
++    let _ = led_protocols::SacnDevice::unicast(todo!(), todo!(), todo!(), "x");
++    let _ = led_protocols::SacnDevice::unicast_bound(todo!(), todo!(), todo!(), "x", todo!());
++    let _ = led_protocols::SacnDevice::multicast(todo!(), todo!(), "x");
++    let _ = led_protocols::DdpDevice::new(todo!(), todo!());
++    let _ = led_protocols::DdpDevice::with_format(todo!(), todo!(), todo!());
++    let _ = led_protocols::DdpDevice::bound(todo!(), todo!(), todo!(), todo!());
++    let _ = led_protocols::SacnBackend::new(todo!(), todo!());
++    let _ = led_protocols::DdpBackend::new(todo!(), todo!());
++    let _ = led_protocols::DdpBackend::with_channels(todo!(), todo!(), todo!());
++    let _ = led_protocols::RouterDevice::new(todo!(), todo!(), todo!());
++    let _ = led_protocols::ParallelSender::new(todo!(), "x");
++    let _ = led_player::DdpOutput::new(todo!(), todo!());
++    let _ = led_player::DdpOutput::with_format(todo!(), todo!(), todo!());
++    let _ = led_player::DdpOutput::bound(todo!(), todo!(), todo!(), todo!());
++    let _ = led_player::DdpOutput::with_limits(todo!(), todo!(), todo!(), todo!(), todo!());
++}

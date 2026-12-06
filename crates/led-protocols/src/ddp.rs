@@ -24,7 +24,6 @@
 //! - No fragmentation or reassembly: each packet is self-contained.
 //! - Fire-and-forget (UDP) — no ACK, no loss detection.
 
-#[expect(clippy::disallowed_types, reason = "TD-040: o socket da primitiva DdpDevice")]
 use std::net::{SocketAddr, UdpSocket};
 
 use led_core::{ColorFormat, PixelColor};

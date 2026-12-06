@@ -3,7 +3,6 @@
 //! **per universe** (the invariant from led-protocols), wrapping 0..=255.
 
 use std::collections::HashMap;
-#[expect(clippy::disallowed_types, reason = "TD-040: o socket da primitiva SacnDevice")]
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::sync::{Arc, Mutex};
 

@@ -27,7 +27,6 @@
 //! single-homed host — every CI runner, most rigs — has exactly one answer and the routing
 //! table already knows it.
 
-#[expect(clippy::disallowed_types, reason = "TD-040: o bind de envio do crate")]
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 
 /// Open a sending UDP socket, bound to `bind` when the caller declared one.

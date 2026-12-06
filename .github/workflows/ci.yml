@@ -78,6 +78,16 @@ jobs:
           exit $code
       - name: Clippy (-D warnings)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy — canários do TD-040 (o lint sabe reprovar)
+        # Controlo negativo DENTRO do job (decisão do proprietário, 2026-12-06; accept v4, adenda 2; molde dos
+        # canários do seqlock e do td030_loom_gate.sh). A fronteira do TD-040 fecha pelos lints dos clippy.toml, e o
+        # clippy muda com o `stable`: no 1.100.1 um `use std::net::{…}` deixou de disparar o lint. O script aplica as
+        # 7 formas do falsificador (P2…P2f) e as 2 sentinelas da N-cobertura ao HEAD, corre o MESMO clippy e exige que
+        # cada uma reprove numa linha do patch (e que cada entrada do clippy.toml seja nomeada); repõe a árvore.
+        # Só em Linux: a regressão é de versão do clippy, não de SO; o macOS e o Windows correm o clippy normal.
+        if: runner.os == 'Linux'
+        shell: bash
+        run: scripts/gates/td040_clippy_canarios.sh
 
   # ── Bloqueante: o contrato TypeScript tem de COMPILAR ────────────────────────
   #

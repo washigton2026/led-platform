@@ -22,7 +22,6 @@ use led_core::{LogicalFrame, PixelColor};
 use led_daemon_bin::hwcheck::{Amostras, Relatorio, Saida, Veredito};
 use led_daemon_bin::{profile_by_name, OutputConfig, OutputManager};
 use std::io::{Read, Write};
-#[expect(clippy::disallowed_types, reason = "TD-040: os sockets do ArtPoll RTT e do /json/info, abaixo")]
 use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::time::{Duration, Instant};
 

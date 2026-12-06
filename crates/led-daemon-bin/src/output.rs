@@ -2095,13 +2095,12 @@ mod tests {
         [concat!("disallowed", "_types"), concat!("disallowed", "_methods"), concat!("clippy", "::style"), concat!("clippy", "::all")];
 
     /// (ficheiro, forma, item) — o item só nos `expect`, que cedem num item e só nele.
-    const CENSO_AUTORIZADO: [(&str, &str, &str); 71] = [
+    const CENSO_AUTORIZADO: [(&str, &str, &str); 65] = [
         // led-daemon-bin: os pontos autorizados (accept v4 §1)
         ("led-daemon-bin/src/output.rs", "expect-TM", "pub fn open"),
         ("led-daemon-bin/src/preflight.rs", "expect-M", "fn probe"),
         ("led-daemon-bin/src/bin/lumyx-hwcheck.rs", "expect-TM", "fn medir_artpoll"),
         ("led-daemon-bin/src/bin/lumyx-hwcheck.rs", "expect-TM", "fn ler_json_info"),
-        ("led-daemon-bin/src/bin/lumyx-hwcheck.rs", "expect-T", "use std::net::"),
         // led-daemon-bin: as raízes e o «forbid onde der»
         ("led-daemon-bin/src/lib.rs", "deny-raiz", ""),
         ("led-daemon-bin/src/lib.rs", "allow-testes-da-lib", ""),
@@ -2134,22 +2133,17 @@ mod tests {
         ("led-daemon-bin/tests/refresh_rate.rs", "allow-ficheiro-de-teste", ""),
         ("led-daemon-bin/tests/wled_driver.rs", "allow-ficheiro-de-teste", ""),
         // led-protocols: cada primitiva no sítio onde guarda, abre ou usa o socket
-        ("led-protocols/src/artnet.rs", "expect-T", "use std::net::"),
         ("led-protocols/src/artnet.rs", "expect-TM", "pub fn poll_conflicts"),
         ("led-protocols/src/artnet.rs", "expect-TM", "pub fn discover_controllers"),
         ("led-protocols/src/artnet.rs", "expect-T", "pub struct ArtNetDevice"),
         ("led-protocols/src/artnet.rs", "expect-M", "fn send_physical"),
-        ("led-protocols/src/bind.rs", "expect-T", "use std::net::"),
         ("led-protocols/src/bind.rs", "expect-TM", "pub fn bind_sender"),
-        ("led-protocols/src/ddp.rs", "expect-T", "use std::net::"),
         ("led-protocols/src/ddp.rs", "expect-T", "pub struct DdpDevice"),
         ("led-protocols/src/ddp.rs", "expect-M", "pub fn bound"),
         ("led-protocols/src/ddp.rs", "expect-M", "pub fn send_pixels"),
-        ("led-protocols/src/device.rs", "expect-T", "use std::net::"),
         ("led-protocols/src/device.rs", "expect-T", "pub struct SacnDevice"),
         ("led-protocols/src/device.rs", "expect-T", "fn build"),
         ("led-protocols/src/device.rs", "expect-M", "fn send_physical"),
-        ("led-protocols/src/router.rs", "expect-T", "use std::net::"),
         ("led-protocols/src/router.rs", "expect-T", "pub struct SacnBackend"),
         ("led-protocols/src/router.rs", "expect-TM", "pub fn new"),
         ("led-protocols/src/router.rs", "expect-M", "fn send_universe"),
@@ -2325,7 +2319,8 @@ mod tests {
             for s in sockets_t { assert!(t.contains(s), "clippy.toml do {lista} sem o tipo {s}") }
             for s in sockets_m { assert!(m.contains(s), "clippy.toml do {lista} sem o método {s}") }
         }
-        for s in ["tokio::net::UdpSocket"] { assert!(pt.contains(s), "clippy.toml do led-protocols sem o tipo {s}") }
+        let s = "tokio::net::UdpSocket";
+        assert!(pt.contains(s), "clippy.toml do led-protocols sem o tipo {s}");
         for s in ["tokio::net::UdpSocket::bind", "tokio::net::UdpSocket::send_to"] {
             assert!(pm.contains(s), "clippy.toml do led-protocols sem o método {s}")
         }

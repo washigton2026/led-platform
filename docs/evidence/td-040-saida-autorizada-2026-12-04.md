@@ -2,7 +2,7 @@
 git-hash: 504d1db
 watched: crates/led-hal/src/network_guard.rs sha256:8545f8c75df956606d9d389f99943ad8832fd01e7b609fc7592340de48b2df92
 watched: crates/led-hal/src/saida_autorizada.rs sha256:bf7fb41069a4f36c4fa2293a55e76378a0c4b5c5f4bdd68d6e1c0952ae488c6f
-watched: crates/led-daemon-bin/src/output.rs sha256:accbe69d8c6c119841f2907e36846f6a677e31c1710eb343681a294a3881cf9e
+watched: crates/led-daemon-bin/src/output.rs sha256:19af620fd74f0603882451771dcda2a2b0eaeb7b0d0117af548b0361a2f13025
 watched: crates/led-daemon-bin/src/stage.rs sha256:e94a80c1a0af677c744193815f5388e59c810b37b35bbb84c87da36903f2e498
 watched: crates/led-daemon-bin/src/run.rs sha256:03f3ee700169ba9c7c728d2b78b48517b883b4d6effdabfc09286051c86664ec
 watched: crates/led-daemon-bin/src/preflight.rs sha256:19e3ed6cff3ccf5adffda04b50db6eb4e0e10207c12912397ae1bdca3d5bb166
@@ -173,3 +173,27 @@ test result: ok. 119 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fi
 #     - envios para outras gamas não-loopback (sACN multicast → TD-DRAFT);
 #     - Linux e Windows reais (só a CI depois do push).
 
+## 9. F10 — clippy 1.100.1: os `expect` saem dos `use`; canários do clippy na CI (accept v4 adenda 2, sha256 59533868…8027)
+#   Porquê: a CI do #79 (run 47589864386, ~/lumyx-evidence/2026-12-04-td040/ci-a405548/TABELA.md) reprovou o clippy nos
+#   3 SO com rustc 1.100.1: 5 `#[expect(clippy::disallowed_types)]` sobre um `use std::net::{…}` ficaram por cumprir.
+#   Local passou ao mesmo stable: rustc 1.100.1 (20ddd0171), clippy 0.1.100 (F10/toolchain/versoes.txt).
+#   Medido ANTES de mexer nos expect (F10/sonda, F10/neg, oráculo do F8 sem mudanças):
+#     - sonda: todas as formas disparam como no 1.96; a causa é que um `use` com chavetas (`use std::net::{A, B}`) deixou
+#       de disparar o lint, e um `use` simples continua a disparar; o uso do tipo é apanhado nos dois casos;
+#     - P2, P2a, P2b (thread_local!), P2c, P2d2, P2e2, P2f e W-P2b: vermelhos na linha da mutação; N-cobertura 41/41 e
+#       15/15. Nenhuma forma escapou. As variantes correram com `-A unfulfilled_lint_expectations` (desvio declarado
+#       na adenda 2: sem ele o cargo pára no led-protocols e o daemon nem é analisado);
+#     - C0 com o comando exato: exit 101, as 5 expectations por cumprir (= CI). Com o `-A`: 1 erro a mais, que a CI não
+#       chegou a mostrar: `clippy::single_element_loop` no próprio gate (output.rs, um `for` sobre 1 elemento).
+#   O quê: os 6 `expect` sobre `use std::net::{…}` (artnet, bind, ddp, device, router, lumyx-hwcheck) saem. Cada uso
+#   de socket nesses ficheiros já está num item com `expect` próprio (medido: clippy -D warnings exit 0 sem eles), por
+#   isso nenhum `expect` novo e nenhum `allow`. O `use tokio::net::UdpSocket;` do sender.rs (simples) mantém o seu.
+#   O censo passa de 71 a 65. O `for` de 1 elemento passa a `let` + `assert!` (mesmo comportamento).
+#   Canários na CI: scripts/gates/td040_clippy_canarios.sh + scripts/gates/td040_canarios/*.patch, passo novo no job
+#   `test` (Linux): cada forma tem de reprovar numa linha do patch, cada entrada do clippy.toml tem de ser nomeada, a
+#   árvore é reposta.
+#   Gates (F10/gates, macOS x86_64, 1.100.1): test exit 0, 110 bins, 1275/0/10 (= F9); clippy -D warnings 0 no host e
+#   em x86_64-pc-windows-gnu.
+#   N-gate do censo (F10/ng; cópia git archive a405548 + o diff da árvore): NG0 ok; NG1 allow a mais, NG2
+#   allow(clippy::style), NG3 entrada apagada do clippy.toml, NG4 o expect reposto num `use std::net::{` → panicked.
+#   Não prova: um clippy futuro (é o que os canários vigiam, só em Linux); macOS e Windows na CI até ao push.

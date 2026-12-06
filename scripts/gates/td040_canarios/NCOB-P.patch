@@ -1,0 +1,32 @@
+diff --git a/crates/led-protocols/src/lib.rs b/crates/led-protocols/src/lib.rs
+--- a/crates/led-protocols/src/lib.rs
++++ b/crates/led-protocols/src/lib.rs
+@@ -40,6 +40,7 @@
+ pub mod pool;
+ pub mod router;
+ pub mod sender;
++pub mod sentinela;
+ 
+ pub use artnet::{
+     discover_controllers, presence, DiscoveryResult,
+diff --git a/crates/led-protocols/src/sentinela.rs b/crates/led-protocols/src/sentinela.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/led-protocols/src/sentinela.rs
+@@ -0,0 +1,16 @@
++//! N-cobertura (F8): as entradas do clippy.toml do led-protocols que nenhum `expect` de produção prova (TcpStream,
++//! TcpListener, tokio connect/send). Só numa cópia.
++#![allow(unreachable_code, unused_variables, clippy::diverging_sub_expression)]
++pub async fn sentinela(u: &std::net::UdpSocket, t: &tokio::net::UdpSocket) {
++    let _ = std::net::UdpSocket::bind("127.0.0.1:0");
++    let _ = u.connect("127.0.0.1:9");
++    let _ = u.send(&[0]);
++    let _ = u.send_to(&[0], "127.0.0.1:9");
++    let _ = std::net::TcpStream::connect("127.0.0.1:9");
++    let _ = std::net::TcpStream::connect_timeout(&"127.0.0.1:9".parse().unwrap(), std::time::Duration::ZERO);
++    let _ = std::net::TcpListener::bind("127.0.0.1:0");
++    let _ = tokio::net::UdpSocket::bind("127.0.0.1:0").await;
++    let _ = t.connect("127.0.0.1:9").await;
++    let _ = t.send(&[0]).await;
++    let _ = t.send_to(&[0], "127.0.0.1:9").await;
++}

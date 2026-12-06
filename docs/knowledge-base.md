@@ -287,6 +287,9 @@ occurrences: |
      (~/lumyx-evidence/2026-12-04-td040/F8/sonda/out-caminho-invalido.log).
   2) No led-daemon-bin, `led_protocols::poll_conflicts` (a fn só existe em `led_protocols::artnet::`) deu um
      `warning: … does not refer to a reachable function`. É só aviso: não reprova com -D warnings.
+  3) 2026-12-06, TD-040 F10: o clippy muda com o `stable` da CI. No 1.100.1, um `use std::net::{A, B}` com chavetas
+     deixou de disparar o `disallowed_types` (um `use` simples continua), e 5 `expect` postos nesses `use` ficaram por
+     cumprir (CI do #79, run 47589864386). Local estava em 1.96: o verde local não via a mudança.
 root_cause: |
   O clippy resolve os caminhos da configuração sem falhar quando não encontra o item. Conforme a forma do caminho,
   avisa ou cala-se, e em nenhum caso o aviso conta para o `-D warnings`.
@@ -295,6 +298,10 @@ rule: |
   uma sentinela, numa cópia, usa cada entrada uma vez, e cada caminho tem de aparecer num
   `error: use of a disallowed …`. O `allow-invalid = true` só se usa em caminhos de crates de que o crate não depende,
   e um gate verifica isso (TD-040: output::tests::os_lints_de_saida_so_cedem_nos_pontos_autorizados).
+  Como o comportamento do lint depende da versão do clippy, a N-cobertura e as formas conhecidas correm EM CADA CI
+  (scripts/gates/td040_clippy_canarios.sh), não só no dia em que o clippy.toml foi escrito. Um `expect` vai no item que
+  usa o tipo; num `use` só onde o lint comprovadamente dispara (hoje: o `use` simples do sender.rs). Um `expect` que
+  deixe de se cumprir reprova o próprio clippy -D warnings — foi assim que a CI do #79 o viu.
 first_seen:   2026-12-05
 status:       permanent
 ```
