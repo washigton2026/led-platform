@@ -66,6 +66,22 @@ entrada, não estrutural; fica aqui. «estrutural, sem ADR» = não promovida no
 
 ---
 
+### 2026-12-06 — TD-040 F11: o tee do passo Test sai da árvore; o script dos canários mostra o porcelain
+
+**Done.**
+- A CI do #79 sobre 43ebc0f (run 47645905282) reprovou o `test (ubuntu-24.04)` no passo novo dos canários, à
+  entrada: o passo Test faz `tee test-output.txt` na raiz, e esse ficheiro solto suja a árvore que a guarda exige
+  limpa. O clippy passou nos 3 SO, com 0 expectations por cumprir. Decisão do proprietário: opção (b), accept v4
+  adenda 3 (sha e7980bc9…0482).
+- ci.yml: o tee escreve em `$RUNNER_TEMP/test-output.txt` (o único passo que o faz, o Test do job `test`).
+- td040_clippy_canarios.sh: imprime o `git status --porcelain` antes de reprovar por árvore suja. A guarda continua
+  sobre a árvore inteira.
+- Controlos: o corpo antigo do passo Test seguido do script reproduz a falha da CI (`?? test-output.txt`). Um ficheiro
+  solto reprova e aparece no porcelain; sem ele o script passa.
+- TD-027 regenerado (ci.yml novo, Miri 5/5).
+
+---
+
 ### 2026-12-06 — TD-040 F10: clippy 1.100.1 — os `expect` saem dos `use`; canários do clippy na CI; TD-027 regenerado
 
 **Done.**

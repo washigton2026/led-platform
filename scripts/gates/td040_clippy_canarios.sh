@@ -34,7 +34,7 @@ mkdir -p "$OUT"
 falha() { echo "::error::TD-040 canários do clippy: $*"; exit 1; }
 
 if [ -n "${RUSTFLAGS:-}${CARGO_ENCODED_RUSTFLAGS:-}" ]; then falha "RUSTFLAGS externo definido."; fi
-if [ -n "$(git status --porcelain)" ]; then falha "a árvore tem alterações antes dos canários; aplicam-se sobre o HEAD."; fi
+if [ -n "$(git status --porcelain)" ]; then git status --porcelain; falha "a árvore tem alterações antes dos canários; aplicam-se sobre o HEAD."; fi
 
 repor() { git checkout -q -- . && git clean -fdq -- crates/led-daemon-bin crates/led-protocols; }
 trap repor EXIT
