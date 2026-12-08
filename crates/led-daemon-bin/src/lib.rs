@@ -41,6 +41,10 @@ pub mod source;
 pub mod stage;
 #[cfg(unix)]
 pub mod server;
+// TD-040 adenda 4 (P-a): os testes que, pela lib, ABREM saídas de rede com uma sonda injetada. Têm de ser testes
+// UNITÁRIOS: fora do `cfg(test)` deste crate a prova de uma sonda injetada é recusada no `OutputManager::open`.
+#[cfg(all(test, unix))]
+mod testes_sonda_de_rede;
 
 pub use journal::Journal;
 pub use loader::{descriptor_from_path, descriptor_from_reader, Integrity, LoadError};

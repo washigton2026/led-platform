@@ -674,6 +674,25 @@ def test_r41_ronda4_exigencias_da_regiao_cada_uma_com_a_sua_assercao():
     print("✅ test_r41_ronda4_exigencias_da_regiao_cada_uma_com_a_sua_assercao: PASS")
 
 
+# ── TD-040 adenda 4: required_test com vários nomes — cada um tem de passar ───────────────────────────
+
+def test_required_test_com_dois_nomes_exige_os_dois():
+    ev2 = _prova("test t::alvo_passa ... ok\ntest t::segundo_passa ... ok\ntest result: ok. 2 passed; 0 failed\n")
+    rc, msg = _veredito(ev2, required_test='alvo_passa, segundo_passa')
+    assert rc == 0, f"os dois passam na prova: {msg}"
+    rc, msg = _veredito(_prova("test t::alvo_passa ... ok\ntest result: ok. 1 passed; 0 failed\n"),
+                        required_test='alvo_passa, segundo_passa')
+    assert rc == 1 and "'segundo_passa' has no passing" in msg, f"o 2.º em falta tem de reprovar: {msg}"
+    print("✅ test_required_test_com_dois_nomes_exige_os_dois: PASS")
+
+
+def test_required_test_com_dois_nomes_um_failed_e_vermelho():
+    ev = _prova("test t::alvo_passa ... ok\ntest t::segundo_passa ... FAILED\ntest result: ok. 1 passed; 0 failed\n")
+    rc, msg = _veredito(ev, required_test='alvo_passa,segundo_passa')
+    assert rc == 1 and "'segundo_passa' is reported FAILED" in msg, msg
+    print("✅ test_required_test_com_dois_nomes_um_failed_e_vermelho: PASS")
+
+
 TESTS = [
     test_extract_passed_count,
     test_evidence_git_hash,
@@ -708,6 +727,8 @@ TESTS = [
     test_r41_nome_com_metacaracteres_e_literal,
     test_r41_watched_dentro_de_html_multilinha_nao_fixa,
     test_r41_ronda4_exigencias_da_regiao_cada_uma_com_a_sua_assercao,
+    test_required_test_com_dois_nomes_exige_os_dois,
+    test_required_test_com_dois_nomes_um_failed_e_vermelho,
     test_td_id_duplicado_e_critical,
     test_td_id_distintos_nao_disparam_a_regra,
     test_gate_accepts_good_ledger,  # last — depends on real ledger state

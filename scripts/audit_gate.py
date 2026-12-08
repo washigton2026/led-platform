@@ -25,6 +25,8 @@ Enforces the closure schema for Technical Debt entries:
      a STRUCTURED RESULT LINE that passed — `test [path::]<name> ... ok` or `<name>: N passed;
      0 failed` (N>0) — no FAILED for it, and an `N passed; 0 failed` summary with N>0. Nothing
      outside the region counts (negative controls, prose, quotes live there by construction).
+     `required_test` may name SEVERAL tests, separated by commas (TD-040 adenda 4): EACH one must
+     pass inside the region, by the same rule.
      A closed TD WITHOUT required_test keeps the older, weaker rule: any `N passed; 0 failed`
      line anywhere in the evidence (N>0) — there is no named test to prove.
   7. A td_id that appears in more than one entry is Critical, whatever the status of each
@@ -344,16 +346,19 @@ class Gate:
                 self.report(CRITICAL, td_id,
                     "the proof region has no 'N passed; 0 failed' summary with N>0.")
                 return
-            if required_test_failed(prova, required_test):
-                self.report(CRITICAL, td_id,
-                    f"required_test '{required_test}' is reported FAILED inside the proof region.")
-                return
-            if not required_test_passed(prova, required_test):
-                self.report(CRITICAL, td_id,
-                    f"required_test '{required_test}' has no passing result line in the proof region "
-                    f"(`test [path::]{required_test} ... ok` or `{required_test}: N passed; 0 failed`, "
-                    f"no prefix except the CI log one).")
-                return
+            # TD-040 adenda 4: vários nomes, separados por vírgulas — CADA um tem de passar na região.
+            nomes = [n.strip() for n in required_test.split(',') if n.strip()]
+            for nome in nomes:
+                if required_test_failed(prova, nome):
+                    self.report(CRITICAL, td_id,
+                        f"required_test '{nome}' is reported FAILED inside the proof region.")
+                    return
+                if not required_test_passed(prova, nome):
+                    self.report(CRITICAL, td_id,
+                        f"required_test '{nome}' has no passing result line in the proof region "
+                        f"(`test [path::]{nome} ... ok` or `{nome}: N passed; 0 failed`, "
+                        f"no prefix except the CI log one).")
+                    return
 
         # ── stale evidence check, by CONTENT (TD-028) and without git (TD-026) ─
         source_files = td.get('source_files', '').strip()

@@ -1,7 +1,8 @@
 diff --git a/crates/led-daemon-bin/src/lib.rs b/crates/led-daemon-bin/src/lib.rs
+index a402df3..b9f28b6 100644
 --- a/crates/led-daemon-bin/src/lib.rs
 +++ b/crates/led-daemon-bin/src/lib.rs
-@@ -32,6 +32,7 @@
+@@ -32,6 +32,7 @@ pub mod limits;
  pub mod journal;
  pub mod loader;
  pub mod output;
@@ -11,9 +12,10 @@ diff --git a/crates/led-daemon-bin/src/lib.rs b/crates/led-daemon-bin/src/lib.rs
  pub mod run;
 diff --git a/crates/led-daemon-bin/src/sentinela.rs b/crates/led-daemon-bin/src/sentinela.rs
 new file mode 100644
+index 0000000..e214412
 --- /dev/null
 +++ b/crates/led-daemon-bin/src/sentinela.rs
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,49 @@
 +//! N-cobertura (F8, accept v4 §3): cada entrada do clippy.toml do led-daemon-bin, uma vez (as `allow-invalid` não:
 +//! o crate não depende do tokio nem do socket2). Nunca corre; existe só numa cópia, para o clippy.
 +#![allow(unreachable_code, unused_variables, clippy::diverging_sub_expression)]
@@ -58,4 +60,8 @@ new file mode 100644
 +    let _ = led_player::DdpOutput::with_format(todo!(), todo!(), todo!());
 +    let _ = led_player::DdpOutput::bound(todo!(), todo!(), todo!(), todo!());
 +    let _ = led_player::DdpOutput::with_limits(todo!(), todo!(), todo!(), todo!(), todo!());
++    // TD-040 adenda 4 (A1): a sonda injetada (só existe com a feature de dev: esta N-cobertura corre com --all-targets)
++    let _ = led_hal::WifiBlockGuard::com_sysfs(todo!());
++    let _ = led_hal::WifiBlockGuard::com_comandos(todo!(), todo!());
++    let _ = led_hal::WifiBlockGuard::nao_suportada();
 +}

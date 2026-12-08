@@ -1331,6 +1331,10 @@ mod tests {
             }
             ficheiros += 1;
             let texto = sem_comentarios(&std::fs::read_to_string(&p).unwrap());
+            // TD-040 adenda 4 (P-a): um ficheiro inteiro só de testes (o `testes_sonda_de_rede.rs`) não é produção.
+            if texto.trim_start().starts_with("#![cfg(all(test, unix))]") {
+                continue;
+            }
             let prod = texto.split("mod tests {").next().unwrap();
             let c: String = prod.chars().filter(|c| !c.is_whitespace()).collect();
             sondas += c.matches(".check(").count() + c.matches("NetworkGuard>::check").count() + c.matches("NetworkGuard::check").count();

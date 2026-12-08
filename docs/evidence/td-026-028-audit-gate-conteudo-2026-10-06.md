@@ -1,7 +1,7 @@
 # TD-026 + TD-028 — o detector de stale do audit_gate passa a julgar CONTEÚDO, sem git
 git-hash: b4c3b7a
-watched: scripts/audit_gate.py sha256:a7095570c8d75f753796eb726778767bd2815263cb1cd59127967085c9ecaa53
-watched: tests/test_audit_gate.py sha256:4aeded2cc850da4b291e870083fbfb0318ad2590336b660d5f0bd83d0170f4f6
+watched: scripts/audit_gate.py sha256:33b55ed0ae7bf75f9b9d55c04d5fbf1b17b65adc7b36d5384ec103ba28ffeb88
+watched: tests/test_audit_gate.py sha256:e723fc98c91d0125d732d874190a8b84c859ef85a551434e566a27e0f736355d
 data: 2026-10-06
 regenerada: 2026-11-26 — o gate e os seus testes mudaram com o TD-037 (regra 7, td_id duplicado)
 
@@ -83,3 +83,16 @@ NEG: test test_r41_watched_dentro_de_html_multilinha_nao_fixa ... FAILED
 NEG: test test_r41_ronda4_exigencias_da_regiao_cada_uma_com_a_sua_assercao ... FAILED
 NEG: test test_td_id_duplicado_e_critical ... FAILED
 NEG: test_audit_gate: 15 passed; 21 failed
+
+## Regenerado na adenda 4 P-a do TD-040 (regra 3 do audit_gate; P6: evidência LOCAL, macOS x86_64, conta como prova
+## só depois da CI do PR). Os watched audit_gate.py e test_audit_gate.py mudaram (patch 0003; sandbox cc7be80). A região
+## de prova acima NÃO foi substituída; a re-prova desta fatia fica aqui, fora dela.
+# Python 3.14.7 · data 2026-12-08 · corrida com as 4 evidências (5 TD) desta fatia já atualizadas (antes delas: 37/38, só
+#   test_gate_accepts_good_ledger falhava — o ledger real com 5 Critical stale)
+# $ python3 -I tests/test_audit_gate.py   → exit 0
+#   test test_r41_td026_clone_raso_igual_a_completo ... ok
+#   test test_r41_td028_historia_sem_mudanca_de_conteudo_e_verde ... ok
+#   test test_gate_accepts_good_ledger ... ok
+#   Tests: 38 passed, 0 failed
+# RESULTADO: verde LOCAL (38/38, exit 0). CI do PR: NOT_MEASURED.
+# Log: ~/lumyx-evidence/2026-12-08-td040-adenda4-ronda2/C1-test_audit_gate.log (sha256 895ceebda262ced1bbf80f455ac51a97d5ec673923351b07b77c1cdd38e969e2).

@@ -1,7 +1,7 @@
 # TD-037 — o audit_gate passa a reprovar td_id duplicado (regra 7)
 git-hash: b4c3b7a
-watched: scripts/audit_gate.py sha256:a7095570c8d75f753796eb726778767bd2815263cb1cd59127967085c9ecaa53
-watched: tests/test_audit_gate.py sha256:4aeded2cc850da4b291e870083fbfb0318ad2590336b660d5f0bd83d0170f4f6
+watched: scripts/audit_gate.py sha256:33b55ed0ae7bf75f9b9d55c04d5fbf1b17b65adc7b36d5384ec103ba28ffeb88
+watched: tests/test_audit_gate.py sha256:e723fc98c91d0125d732d874190a8b84c859ef85a551434e566a27e0f736355d
 data: 2026-11-26
 
 # PORQUE EXISTE
@@ -74,3 +74,15 @@ CI: 140462685770 L904  test_audit_gate: 36 passed; 0 failed
 CI: 140462685770 L905  gate-suite: exit 0 · 36 passed · 0 failed · esperados 36
 CI: 140462685726 L249  ✅ [OK]      TD-037: pending-verification (valid)
 CI: 140462685726 L257  Result: 0 Critical, 0 Warning, 23 OK · 11 open · 2 wontfix
+
+## Regenerado na adenda 4 P-a do TD-040 (regra 3 do audit_gate; P6: evidência LOCAL, macOS x86_64, conta como prova
+## só depois da CI do PR). Os watched audit_gate.py e test_audit_gate.py mudaram (patch 0003; sandbox cc7be80). A região
+## de prova acima NÃO foi substituída; a re-prova desta fatia fica aqui, fora dela.
+# Python 3.14.7 · data 2026-12-08 · corrida com as 4 evidências (5 TD) desta fatia já atualizadas (antes delas: 37/38, só
+#   test_gate_accepts_good_ledger falhava — o ledger real com 5 Critical stale)
+# $ python3 -I tests/test_audit_gate.py   → exit 0
+#   test test_td_id_duplicado_e_critical ... ok
+#   test test_gate_accepts_good_ledger ... ok
+#   Tests: 38 passed, 0 failed
+# RESULTADO: verde LOCAL (38/38, exit 0). CI do PR: NOT_MEASURED.
+# Log: ~/lumyx-evidence/2026-12-08-td040-adenda4-ronda2/C1-test_audit_gate.log (sha256 895ceebda262ced1bbf80f455ac51a97d5ec673923351b07b77c1cdd38e969e2).

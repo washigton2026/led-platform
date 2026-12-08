@@ -765,6 +765,14 @@ pub struct OutputManager {
     preto: Vec<led_core::PixelColor>,
 }
 
+/// **TD-040 adenda 4 (A2) — o predicado da cobertura, puro:** o primeiro alvo (endereço E porta) que a prova NÃO
+/// cobre, ou `None`. Sem sockets nem estado: testado por tabela com alvos de rede
+/// (`primeiro_nao_coberto_por_tabela_com_alvos_de_rede`). O `OutputManager::open` só o chama, antes de qualquer
+/// primitiva (estrutural `as_primitivas_…_depois_da_cobertura`).
+fn primeiro_nao_coberto<'a>(alvos: &'a [Alvo], prova: &SaidaAutorizada) -> Option<&'a Alvo> {
+    alvos.iter().find(|a| !prova.cobre(&a.addr))
+}
+
 impl OutputManager {
     /// Constrói a saída a partir da configuração. **É o único sítio do projeto que sabe qual
     /// protocolo está em uso.**
@@ -775,7 +783,17 @@ impl OutputManager {
     /// esvaziar ou saltar o pré-voo deixa de abrir a saída (K8–K11 da ronda 8d do TD-029).
     #[expect(clippy::disallowed_types, clippy::disallowed_methods, reason = "TD-040: o único ponto de saída de show, depois da prova")]
     pub fn open(cfg: OutputConfig, prova: &SaidaAutorizada) -> std::io::Result<Self> {
-        if let Some(alvo) = cfg.alvos.iter().find(|a| !prova.cobre(&a.addr)) {
+        // TD-040 adenda 4 (P-a): uma prova emitida por uma sonda INJETADA só abre saídas nos testes unitários deste crate.
+        // Em qualquer outro artefacto — binários, testes de integração, exemplos; debug ou release; com quaisquer
+        // features — `cfg!(test)` é falso e a prova é recusada antes de qualquer socket. Limite: um
+        // `RUSTFLAGS="--cfg test"` deliberado (gate `nenhum_caminho_de_build_liga_cfg_test`, risco residual do accept).
+        if prova.de_sonda_injetada() && !cfg!(test) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("prova de sonda injetada ({}) recusada: só existe nos testes (ADR-0005, TD-040)", prova.sonda()),
+            ));
+        }
+        if let Some(alvo) = primeiro_nao_coberto(&cfg.alvos, prova) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
                 format!("alvo nao autorizado pela prova de rede (ADR-0005, TD-040): {}", alvo.addr),
@@ -1758,6 +1776,101 @@ mod tests {
         assert_eq!(casos, 3 * 3 * 5, "3 protocolos × 3 saídas × 5 provas");
     }
 
+    // ── TD-040 adenda 4 (A2): a cobertura também para alvos de REDE ────────────────────────────────────────
+    //
+    // A ronda 1 do Gauntlet G2 mostrou (M7) que o required_test acima, só com alvos em loopback, ficava verde com a
+    // cobertura desligada para alvos de rede. Os dois testes abaixo fecham isso SEM tráfego: o predicado é puro, e no
+    // `open` a recusa vem antes de qualquer socket (nada é enviado; os únicos sockets são recetores em loopback).
+    // Os alvos de rede são de documentação, RFC 5737: TEST-NET-2 (198.51.100.0/24) e TEST-NET-3 (203.0.113.0/24) —
+    // nunca pertencem a um rig, e o TEST-NET-1 continua exclusivo do sonda_de_rede.rs (accept v4 adenda 1 §2).
+
+    fn rede(porta: u16) -> SocketAddr {
+        SocketAddr::from(([198, 51, 100, 10], porta))
+    }
+
+    fn rede_b() -> SocketAddr {
+        SocketAddr::from(([203, 0, 113, 5], 4048))
+    }
+
+    /// A prova para alvos de rede vem da guarda (sonda injetada a medir «sem WiFi»): só o led-hal a emite.
+    fn prova_para(alvos: &[SocketAddr]) -> SaidaAutorizada {
+        use std::sync::Arc;
+        if let Some(p) = SaidaAutorizada::so_loopback(alvos) {
+            return p;
+        }
+        let guarda = led_hal::WifiBlockGuard::com_comandos(Arc::new(|| Ok(String::new())), Arc::new(|_: &str| None));
+        guarda.autorizar(alvos).em_partes().1.expect("a guarda injetada mede sem WiFi")
+    }
+
+    /// **TD-040 adenda 4 (A2) — o predicado puro, por tabela, com alvos de rede.** Escrito à mão: (alvos do palco,
+    /// alvos da prova, o primeiro não coberto esperado).
+    #[test]
+    fn primeiro_nao_coberto_por_tabela_com_alvos_de_rede() {
+        let lo1: SocketAddr = "127.0.0.1:41001".parse().unwrap();
+        let lo2: SocketAddr = "127.0.0.1:41002".parse().unwrap();
+        // (caso, palco, cobertos, o primeiro não coberto esperado)
+        type Caso = (&'static str, Vec<SocketAddr>, Vec<SocketAddr>, Option<SocketAddr>);
+        let tabela: Vec<Caso> = vec![
+            ("loopback coberto", vec![lo1], vec![lo1], None),
+            ("misto, prova só do loopback", vec![lo1, rede(4048)], vec![lo1], Some(rede(4048))),
+            ("misto, a rede primeiro", vec![rede(4048), lo1], vec![lo1], Some(rede(4048))),
+            ("só rede, prova só do loopback", vec![rede(4048)], vec![lo1], Some(rede(4048))),
+            ("rede, prova de outra porta", vec![rede(4048)], vec![rede(4049)], Some(rede(4048))),
+            ("rede coberta", vec![rede(4048)], vec![rede(4048)], None),
+            ("rede coberta e outra rede não", vec![rede(4048), rede_b()], vec![rede(4048)], Some(rede_b())),
+            ("o último de três", vec![lo1, rede(4048), rede_b()], vec![lo1, rede(4048)], Some(rede_b())),
+            ("loopback de outra porta", vec![lo1, lo2], vec![lo1], Some(lo2)),
+        ];
+        for (caso, palco, cobertos, esperado) in tabela {
+            let cfg = saida_com("ddp", &palco);
+            let prova = prova_para(&cobertos);
+            let visto = primeiro_nao_coberto(&cfg.alvos, &prova).map(|a| a.addr);
+            assert_eq!(visto, esperado, "{caso}");
+        }
+    }
+
+    /// **TD-040 adenda 4 (A2) — o 2.º required_test: o `open` recusa alvos de rede que a prova não cobre**, nos três
+    /// protocolos, antes de qualquer socket. Nada é enviado: o recetor em loopback do palco misto não recebe nada.
+    #[test]
+    fn a_saida_recusa_alvos_de_rede_que_a_prova_nao_cobre() {
+        let mut casos = 0;
+        for proto in ["ddp", "artnet", "sacn"] {
+            let (r_lo, lo) = recetor();
+            let (_r_lo2, lo2) = recetor();
+            r_lo.set_read_timeout(Some(std::time::Duration::from_millis(100))).unwrap();
+            // (caso, palco, cobertos, alvo que a recusa tem de nomear)
+            let recusas: [(&str, Vec<SocketAddr>, Vec<SocketAddr>, SocketAddr); 5] = [
+                ("misto, prova só do loopback", vec![lo, rede(4048)], vec![lo], rede(4048)),
+                ("só rede, prova só do loopback", vec![rede(4048)], vec![lo], rede(4048)),
+                ("rede, prova de outra porta", vec![rede(4048)], vec![rede(4049)], rede(4048)),
+                ("duas redes, prova de uma", vec![rede(4048), rede_b()], vec![rede(4048)], rede_b()),
+                ("dois loopback, prova de um", vec![lo, lo2], vec![lo], lo2),
+            ];
+            for (caso, palco, cobertos, nomeado) in recusas {
+                let caso = format!("{proto} · {caso}");
+                match OutputManager::open(saida_com(proto, &palco), &prova_para(&cobertos)) {
+                    Ok(_) => panic!("{caso}: abriu com um alvo que a prova não cobre"),
+                    Err(e) => {
+                        assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{caso}: {e}");
+                        assert!(e.to_string().contains(&nomeado.to_string()), "{caso}: a recusa nomeia {nomeado}: {e}");
+                    }
+                }
+                let mut buf = [0u8; 2048];
+                assert!(r_lo.recv(&mut buf).is_err(), "{caso}: nada pode chegar ao recetor");
+                casos += 1;
+            }
+            // positivo: com a prova a cobrir o alvo (loopback), abre e o frame chega
+            r_lo.set_read_timeout(Some(std::time::Duration::from_millis(2000))).unwrap();
+            let om = OutputManager::open(saida_com(proto, &[lo]), &prova_para(&[lo]))
+                .unwrap_or_else(|e| panic!("{proto}: recusou com a prova a cobrir o alvo: {e}"));
+            om.send(&frame(8, 200)).unwrap_or_else(|e| panic!("{proto}: {e:?}"));
+            let mut buf = [0u8; 2048];
+            assert!(r_lo.recv(&mut buf).unwrap_or_else(|e| panic!("{proto}: nada chegou: {e}")) > 0);
+            casos += 1;
+        }
+        assert_eq!(casos, 3 * 6, "3 protocolos × (5 recusas + 1 abertura)");
+    }
+
     // ── Q5: as primitivas de saída só no `OutputManager::open`, e a cobertura antes delas ───────────────
     //
     // TD-040, accept v3: a lista de primitivas deixou de ser escrita à mão (o P2 da F5 abriu um `DdpBackend`
@@ -2000,7 +2113,28 @@ mod tests {
             }
         }
         let w: Vec<String> = palavras(&corpo.expect("OutputManager::open existe")).collect();
-        let cobre = w.iter().position(|x| x == "cobre").expect("o open verifica a cobertura");
+        // TD-040 adenda 4 (P-a): a recusa por proveniência (`de_sonda_injetada` com `cfg!(test)`) é a 1.ª coisa do open.
+        let prov = w.iter().position(|x| x == "de_sonda_injetada").expect("o open recusa a prova de sonda injetada");
+        assert!(
+            w[prov..].iter().take(12).any(|x| x == "cfg") && w[prov..].iter().take(12).any(|x| x == "test"),
+            "a recusa por proveniência é condicionada a cfg!(test): {:?}",
+            &w[prov..(prov + 12).min(w.len())]
+        );
+        // TD-040 adenda 4 (A2): a cobertura é o predicado puro `primeiro_nao_coberto` (que procura em todos os alvos com
+        // `cobre`) ou um `cobre` direto.
+        let cobre = w.iter().position(|x| x == "cobre" || x == "primeiro_nao_coberto").expect("o open verifica a cobertura");
+        assert!(prov < cobre, "a recusa por proveniência vem antes da cobertura");
+        if w[cobre] == "primeiro_nao_coberto" {
+            let predicado = f.items.iter().find_map(|it| match it {
+                syn::Item::Fn(x) if x.sig.ident == "primeiro_nao_coberto" => Some(tokens(&x.block)),
+                _ => None,
+            });
+            let p: Vec<String> = palavras(&predicado.expect("o predicado primeiro_nao_coberto existe no módulo")).collect();
+            assert!(
+                p.iter().any(|x| x == "find") && p.iter().any(|x| x == "cobre") && p.iter().any(|x| x == "alvos"),
+                "o predicado primeiro_nao_coberto tem de procurar em TODOS os alvos o que a prova não cobre: {p:?}"
+            );
+        }
         let primeiro = w.iter().position(|x| nomes.contains(x)).expect("o open constrói as saídas");
         assert!(cobre < primeiro, "a cobertura tem de vir antes da primeira primitiva (TD-040): {}", w[primeiro]);
         assert!(
@@ -2074,11 +2208,28 @@ mod tests {
             assert!(std::panic::catch_unwind(|| verificar_primitivas(&novas, "run.rs", &f)).is_err(), "primitiva nova não vista: {isca}");
         }
 
-        let depois = syn::parse_file(
-            "impl OutputManager { fn open() { let d = led_protocols::SacnDevice::unicast(1, a, c, \"x\"); if !prova.cobre(&a) { return Err(e); } } }",
-        )
+        // TD-040 adenda 4 (P-a): cada isca tem a recusa por proveniência correta, para reprovar SÓ pela cobertura
+        let prov = "if prova.de_sonda_injetada() && !cfg!(test) { return Err(e); }";
+        let depois = syn::parse_file(&format!(
+            "impl OutputManager {{ fn open() {{ {prov} let d = led_protocols::SacnDevice::unicast(1, a, c, \"x\"); if !prova.cobre(&a) {{ return Err(e); }} }} }}"
+        ))
         .unwrap();
         assert!(std::panic::catch_unwind(|| verificar_cobertura_primeiro(&nomes, &depois)).is_err(), "cobertura depois do construtor não vista");
+        // e a premissa: a mesma forma com a cobertura ANTES passa (a isca reprova pela ordem, não por outra razão)
+        let antes = syn::parse_file(&format!(
+            "impl OutputManager {{ fn open() {{ {prov} if !prova.cobre(&a) {{ return Err(e); }} let d = led_protocols::SacnDevice::unicast(1, a, c, \"x\"); }} }}"
+        ))
+        .unwrap();
+        verificar_cobertura_primeiro(&nomes, &antes);
+        // as iscas da recusa por proveniência: ausente, sem `cfg!(test)`, ou depois da cobertura
+        for (caso, corpo) in [
+            ("sem recusa", "if !prova.cobre(&a) { return Err(e); } let d = led_protocols::SacnDevice::unicast(1, a, c, \"x\");".to_string()),
+            ("recusa sem cfg(test)", "if prova.de_sonda_injetada() { return Err(e); } if !prova.cobre(&a) { return Err(e); } let d = led_protocols::SacnDevice::unicast(1, a, c, \"x\");".to_string()),
+            ("recusa depois da cobertura", format!("if !prova.cobre(&a) {{ return Err(e); }} {prov} let d = led_protocols::SacnDevice::unicast(1, a, c, \"x\");")),
+        ] {
+            let f = syn::parse_file(&format!("impl OutputManager {{ fn open() {{ {corpo} }} }}")).unwrap();
+            assert!(std::panic::catch_unwind(|| verificar_cobertura_primeiro(&nomes, &f)).is_err(), "não visto: {caso}");
+        }
     }
 
     // ── TD-040, accept v4: a classe fecha por ARQUITETURA ───────────────────────────────────────────────
@@ -2095,7 +2246,7 @@ mod tests {
         [concat!("disallowed", "_types"), concat!("disallowed", "_methods"), concat!("clippy", "::style"), concat!("clippy", "::all")];
 
     /// (ficheiro, forma, item) — o item só nos `expect`, que cedem num item e só nele.
-    const CENSO_AUTORIZADO: [(&str, &str, &str); 65] = [
+    const CENSO_AUTORIZADO: [(&str, &str, &str); 67] = [
         // led-daemon-bin: os pontos autorizados (accept v4 §1)
         ("led-daemon-bin/src/output.rs", "expect-TM", "pub fn open"),
         ("led-daemon-bin/src/preflight.rs", "expect-M", "fn probe"),
@@ -2131,6 +2282,10 @@ mod tests {
         ("led-daemon-bin/tests/pipeline.rs", "allow-ficheiro-de-teste", ""),
         ("led-daemon-bin/tests/profile_validation.rs", "allow-ficheiro-de-teste", ""),
         ("led-daemon-bin/tests/refresh_rate.rs", "allow-ficheiro-de-teste", ""),
+        // TD-040 adenda 4 (A1): usa a sonda injetada (`com_comandos`), que é `disallowed-methods` no daemon
+        ("led-daemon-bin/tests/sonda_de_rede.rs", "allow-ficheiro-de-teste", ""),
+        // TD-040 adenda 4 (P-a): o teste negativo — prova injetada num artefacto de produção
+        ("led-daemon-bin/tests/prova_injetada_recusada.rs", "allow-ficheiro-de-teste", ""),
         ("led-daemon-bin/tests/wled_driver.rs", "allow-ficheiro-de-teste", ""),
         // led-protocols: cada primitiva no sítio onde guarda, abre ou usa o socket
         ("led-protocols/src/artnet.rs", "expect-TM", "pub fn poll_conflicts"),
@@ -2319,6 +2474,10 @@ mod tests {
             for s in sockets_t { assert!(t.contains(s), "clippy.toml do {lista} sem o tipo {s}") }
             for s in sockets_m { assert!(m.contains(s), "clippy.toml do {lista} sem o método {s}") }
         }
+        // TD-040 adenda 4 (A1): os construtores da sonda injetada
+        for s in ["led_hal::WifiBlockGuard::com_sysfs", "led_hal::WifiBlockGuard::com_comandos", "led_hal::WifiBlockGuard::nao_suportada"] {
+            assert!(dm.contains(s), "clippy.toml do daemon sem o método {s} (sonda injetada)")
+        }
         let s = "tokio::net::UdpSocket";
         assert!(pt.contains(s), "clippy.toml do led-protocols sem o tipo {s}");
         for s in ["tokio::net::UdpSocket::bind", "tokio::net::UdpSocket::send_to"] {
@@ -2405,6 +2564,7 @@ mod tests {
             ("{ path = \"led_protocols::ArtNetDevice::unicast\", reason = \"TD-040: primitiva de saída\" },", ""),
             ("{ path = \"led_player::DdpOutput::with_limits\", reason = \"TD-040: primitiva de saída\" },", ""),
             ("{ path = \"std::net::UdpSocket::send_to\", reason = \"TD-040: socket\" },", ""),
+            ("{ path = \"led_hal::WifiBlockGuard::com_comandos\", reason = \"TD-040: sonda injetada só nos testes\" },", ""),
             (
                 "{ path = \"led_protocols::SacnDevice\", reason = \"TD-040: primitiva de saída\" },",
                 "{ path = \"led_protocols::SacnDevice\", reason = \"TD-040: primitiva de saída\", allow-invalid = true },",
@@ -2424,7 +2584,11 @@ mod tests {
     // não são cobertas. O prefixo monta-se com `concat!` para este fonte não se contar a si próprio.
 
     const TEST_NET_1: &str = concat!("192.0.2", ".");
-    const EXCECAO_SO_LOOPBACK: [&str; 1] = ["crates/led-daemon-bin/tests/sonda_de_rede.rs"];
+    // TD-040 adenda 4 (P-a), decisão do proprietário de 2026-12-07: os 7 testes que, pela lib, abrem saídas de rede com
+    // uma sonda injetada passaram para um módulo UNITÁRIO (fora de `cfg(test)` a prova injetada é recusada). O conjunto
+    // exato passa a ter os dois ficheiros.
+    const EXCECAO_SO_LOOPBACK: [&str; 2] =
+        ["crates/led-daemon-bin/tests/sonda_de_rede.rs", "crates/led-daemon-bin/src/testes_sonda_de_rede.rs"];
 
     /// Os fontes `.rs` do workspace (fora de target/, .git/ e node_modules/) que contêm um endereço TEST-NET-1.
     fn com_test_net_1(ficheiros: &[(String, String)]) -> BTreeSet<String> {
@@ -2455,14 +2619,69 @@ mod tests {
         let mut fontes = Vec::new();
         andar(&raiz, &raiz, &mut fontes);
         assert!(fontes.len() >= 200, "premissa: leu o workspace ({})", fontes.len());
-        assert!(fontes.iter().any(|(n, _)| n == EXCECAO_SO_LOOPBACK[0]), "premissa: viu o {}", EXCECAO_SO_LOOPBACK[0]);
+        for f in EXCECAO_SO_LOOPBACK {
+            assert!(fontes.iter().any(|(n, _)| n == f), "premissa: viu o {f}");
+        }
         verificar_excecao(&fontes);
 
         // controlo negativo (KB-012): um 2.º ficheiro com TEST-NET-1, ou a exceção sem ele, reprova
         let mut mais = fontes.clone();
         mais.push(("crates/led-daemon-bin/tests/e2e_output.rs".into(), format!("const A: &str = \"{TEST_NET_1}10:4048\";")));
         assert!(std::panic::catch_unwind(|| verificar_excecao(&mais)).is_err(), "um 2.º ficheiro com TEST-NET-1 não visto");
-        let sem: Vec<(String, String)> = fontes.iter().filter(|(n, _)| n != EXCECAO_SO_LOOPBACK[0]).cloned().collect();
-        assert!(std::panic::catch_unwind(|| verificar_excecao(&sem)).is_err(), "a exceção sem TEST-NET-1 não vista");
+        for f in EXCECAO_SO_LOOPBACK {
+            let sem: Vec<(String, String)> = fontes.iter().filter(|(n, _)| n != f).cloned().collect();
+            assert!(std::panic::catch_unwind(|| verificar_excecao(&sem)).is_err(), "a exceção sem TEST-NET-1 em {f} não vista");
+        }
+    }
+
+    // ── TD-040 adenda 4 (P-a), CN-T2: os 7 testes movidos não podem sair da compilação em silêncio ───────────
+    //
+    // Um ficheiro em src/ sem o `mod` no lib.rs não é compilado: os 7 testes desapareciam e a suite ficava verde
+    // (CN-T2, sandbox 2026-12-07: 130 → 123 testes, exit 0). O lib.rs tem de declarar o módulo com o cfg exato, e o
+    // ficheiro tem de ter os 7 `#[test]` com os nomes do accept.
+
+    const TESTES_MOVIDOS: [&str; 7] = [
+        "dois_loads_ipc_com_override_deixam_dois_eventos_no_journal",
+        "arranque_com_override_regista_o_evento",
+        "o_load_ipc_escreve_todas_as_notices_do_pre_voo_no_formato_exato",
+        "flag_com_sonda_ok_deixa_o_aviso_sem_efeito_no_journal_nos_dois_caminhos",
+        "o_efeito_no_cli_e_no_ipc_segue_a_tabela_com_textos_e_nomes_reais",
+        "cada_load_decide_com_o_resultado_da_sua_propria_sonda",
+        "o_rig_de_5_alvos_pelo_cli_e_pelo_ipc",
+    ];
+
+    fn verificar_modulo_movido(lib: &str, modulo: &str) {
+        let lib = syn::parse_file(lib).expect("lib.rs parse");
+        let decl: Vec<String> = lib.items.iter().filter_map(|it| match it {
+            syn::Item::Mod(m) if m.ident == "testes_sonda_de_rede" && m.content.is_none() => Some(
+                m.attrs.iter().filter(|a| a.path().is_ident("cfg")).map(|a| a.to_token_stream().to_string()).collect::<String>(),
+            ),
+            _ => None,
+        }).collect();
+        assert_eq!(decl, vec!["# [cfg (all (test , unix))]".to_string()], "lib.rs: `#[cfg(all(test, unix))] mod testes_sonda_de_rede;`");
+        let f = syn::parse_file(modulo).expect("testes_sonda_de_rede.rs parse");
+        let testes: BTreeSet<String> = f.items.iter().filter_map(|it| match it {
+            syn::Item::Fn(func) if func.attrs.iter().any(|a| a.path().is_ident("test")) => Some(func.sig.ident.to_string()),
+            _ => None,
+        }).collect();
+        let esperado: BTreeSet<String> = TESTES_MOVIDOS.iter().map(|s| s.to_string()).collect();
+        assert_eq!(testes, esperado, "os 7 testes movidos (accept v4 adenda 4)");
+    }
+
+    #[test]
+    fn os_7_testes_movidos_estao_declarados_e_compilados() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let lib = std::fs::read_to_string(base.join("lib.rs")).unwrap();
+        let modulo = std::fs::read_to_string(base.join("testes_sonda_de_rede.rs")).unwrap();
+        verificar_modulo_movido(&lib, &modulo);
+        // controlos negativos (KB-012): sem o mod, com outro cfg, um #[test] a menos
+        let sem_mod = lib.replace("mod testes_sonda_de_rede;", "");
+        let outro_cfg = lib.replace("#[cfg(all(test, unix))]\nmod testes_sonda_de_rede;", "#[cfg(all(test, windows))]\nmod testes_sonda_de_rede;");
+        let um_a_menos = modulo.replacen("#[test]", "", 1);
+        assert_ne!(outro_cfg, lib, "premissa: a isca do cfg mudou o lib.rs");
+        for (nome, l, m) in [("sem mod", &sem_mod, &modulo), ("outro cfg", &outro_cfg, &modulo), ("um #[test] a menos", &lib, &um_a_menos)] {
+            let (l, m) = (l.clone(), m.clone());
+            assert!(std::panic::catch_unwind(move || verificar_modulo_movido(&l, &m)).is_err(), "não visto: {nome}");
+        }
     }
 }

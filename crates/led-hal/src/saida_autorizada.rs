@@ -50,6 +50,9 @@ pub struct SaidaAutorizada {
     alvos: Vec<SocketAddr>,
     origem: Origem,
     sonda: &'static str,
+    /// TD-040 adenda 4 (P-a): `true` sse a guarda que emitiu NÃO mede com a sonda real (`WifiBlockGuard::sonda_real`).
+    /// Privado e só escrito em `autorizar_com`/`so_loopback`: não há construtor público nem `Clone`/`Default`.
+    injetada: bool,
 }
 
 impl SaidaAutorizada {
@@ -57,7 +60,7 @@ impl SaidaAutorizada {
     /// Um misto, só rede, multicast, link-local ou a lista vazia → `None`.
     pub fn so_loopback(alvos: &[SocketAddr]) -> Option<Self> {
         (!alvos.is_empty() && alvos.iter().all(|a| a.ip().is_loopback()))
-            .then(|| SaidaAutorizada { alvos: alvos.to_vec(), origem: Origem::SoLoopback, sonda: "nenhuma (so loopback)" })
+            .then(|| SaidaAutorizada { alvos: alvos.to_vec(), origem: Origem::SoLoopback, sonda: "nenhuma (so loopback)", injetada: false })
     }
 
     /// Esta prova cobre `alvo` (endereço E porta)?
@@ -74,6 +77,13 @@ impl SaidaAutorizada {
     }
 
     /// O nome da guarda (e da fonte) que mediu, para o journal.
+    /// TD-040 adenda 4 (P-a): `true` sse a prova foi emitida por uma `WifiBlockGuard` com sonda INJETADA. Os pontos de
+    /// efeito recusam-na fora dos testes unitários do próprio crate (`cfg!(test)`), seja qual for o build. Uma prova
+    /// `so_loopback` não mediu nada e dá `false`.
+    pub fn de_sonda_injetada(&self) -> bool {
+        self.injetada
+    }
+
     pub fn sonda(&self) -> &'static str {
         self.sonda
     }
@@ -122,7 +132,8 @@ impl WifiBlockGuard {
             (Err(NetworkPolicyError::ProbeFailed { .. }), None) => None,
             (Err(NetworkPolicyError::ProbeUnavailable { .. }), None) => None,
         };
-        let prova = origem.map(|origem| SaidaAutorizada { alvos: alvos.to_vec(), origem, sonda: self.name() });
+        let injetada = !self.sonda_real();
+        let prova = origem.map(|origem| SaidaAutorizada { alvos: alvos.to_vec(), origem, sonda: self.name(), injetada });
         Autorizacao { medido, prova }
     }
 }
@@ -396,8 +407,25 @@ mod tests {
                 if self.nomes.contains(&r.ident.to_string().as_str()) { self.achados.push(format!("use … {} as {}", r.ident, r.rename)); }
                 syn::visit::visit_use_rename(self, r);
             }
+            /// TD-040 adenda 4 (A1, A1b): o interior de QUALQUER macro (invocada ou definida com `macro_rules!`) é lido
+            /// como palavras — `vec![…]`, `thread_local!{…}`, `println!`, `format_args!`, macros locais. O syn não
+            /// percorre os tokens de uma macro; sem isto, `vec![WifiBlockGuard::com_comandos(…)]` passava (ronda 1).
+            fn visit_macro(&mut self, m: &'ast syn::Macro) {
+                let corpo = m.tokens.to_string();
+                for palavra in corpo.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+                    if self.nomes.contains(&palavra) {
+                        self.achados.push(format!("{}!{{… {palavra} …}}", tokens(&m.path).replace(' ', "")));
+                    }
+                }
+                syn::visit::visit_macro(self, m);
+            }
         }
         let f = syn::parse_file(fonte).expect("fonte Rust válido");
+        // TD-040 adenda 4 (P-a): um ficheiro inteiro só de testes (`#![cfg(test)]` / `#![cfg(all(test, …))]` no topo)
+        // não é produção — é o caso do `led-daemon-bin/src/testes_sonda_de_rede.rs`.
+        if e_cfg_test(&f.attrs) {
+            return vec![];
+        }
         let mut v = V { nomes, achados: vec![] };
         v.visit_file(&f);
         v.achados
@@ -443,10 +471,22 @@ mod tests {
         for isca in ["fn f() { let _ = led_hal::WifiBlockGuard::com_sysfs(p); }",
                      "fn f() { let _ = WifiBlockGuard::nao_suportada(); }",
                      "use led_hal::WifiBlockGuard; fn f() { let g = WifiBlockGuard::com_comandos(a, b); }",
-                     "mod m { fn f() { let _ = super::WifiBlockGuard::com_sysfs(p); } }"] {
+                     "mod m { fn f() { let _ = super::WifiBlockGuard::com_sysfs(p); } }",
+                     // TD-040 adenda 4 (A1): as formas dentro de macros e as indiretas
+                     "fn f() { let g = vec![led_hal::WifiBlockGuard::com_comandos(a, b)].remove(0); }",
+                     "thread_local! { static G: led_hal::WifiBlockGuard = led_hal::WifiBlockGuard::com_sysfs(p); }",
+                     "fn f() { println!(\"{}\", WifiBlockGuard::nao_suportada().name()); }",
+                     "macro_rules! guarda { () => { WifiBlockGuard::com_comandos(a, b) } } fn f() { let _ = guarda!(); }",
+                     "fn f() { let _ = format_args!(\"{:?}\", WifiBlockGuard::com_sysfs(p).check()); }",
+                     "fn f() { let mk = led_hal::WifiBlockGuard::com_sysfs; let _ = mk(p); }",
+                     "pub use led_hal::WifiBlockGuard as G; fn f() { let _ = G::nao_suportada(); }"] {
             assert!(!chamadas_de_producao(&INJETADAS, isca).is_empty(), "não visto: {isca}");
         }
         assert!(chamadas_de_producao(&INJETADAS, "#[cfg(test)] mod tests { fn f() { WifiBlockGuard::com_sysfs(p); } }").is_empty());
+        assert!(chamadas_de_producao(&INJETADAS, "#[cfg(test)] mod tests { fn f() { let _ = vec![WifiBlockGuard::com_sysfs(p)]; } }").is_empty());
+        // um ficheiro só de testes não conta; o mesmo corpo sem o atributo de ficheiro conta (o salto não é vácuo)
+        assert!(chamadas_de_producao(&INJETADAS, "#![cfg(all(test, unix))] fn f() { WifiBlockGuard::com_sysfs(p); }").is_empty());
+        assert!(!chamadas_de_producao(&INJETADAS, "#![cfg(unix)] fn f() { WifiBlockGuard::com_sysfs(p); }").is_empty());
     }
 
     #[test]
@@ -459,5 +499,121 @@ mod tests {
         let sitios: Vec<&str> = achados.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(sitios, ["led-daemon-bin/src/main.rs"], "em produção, só o parser da CLI cria o token (Q3): {achados:?}");
         assert_eq!(achados[0].1.len(), 1, "uma só criação no parser: {achados:?}");
+        // TD-040 adenda 4 (A1b): o token fabricado dentro de macros e por referência também é visto (KB-012)
+        for isca in ["fn f() { let _ = vec![led_hal::AssumeNoWifi::da_linha_de_comando(&[\"--assume-no-wifi\"])]; }",
+                     "thread_local! { static A: Option<AssumeNoWifi> = AssumeNoWifi::da_linha_de_comando(&[x]); }",
+                     "macro_rules! ovr { () => { AssumeNoWifi::da_linha_de_comando(&[x]) } }",
+                     "fn f() { let p = AssumeNoWifi::da_linha_de_comando::<&str>; }"] {
+            assert!(!chamadas_de_producao(&["da_linha_de_comando"], isca).is_empty(), "não visto: {isca}");
+        }
     }
+
+    // ── TD-040 adenda 4 (P-a): a proveniência da prova vem da `Fonte`, não do nome ─────────────────────────
+
+    /// A guarda real é a única com `sonda_real()`; as três sondas injetadas não. A prova herda isto: uma prova emitida
+    /// por uma sonda injetada é `de_sonda_injetada()` — também a do override —, e uma prova `so_loopback` não.
+    #[test]
+    fn a_proveniencia_vem_da_fonte_e_nao_do_nome() {
+        let real = WifiBlockGuard::real();
+        assert!(real.sonda_real(), "a guarda real mede com a sonda do SO");
+        let sysfs = WifiBlockGuard::com_sysfs(std::path::PathBuf::from("/nao/existe"));
+        let comandos = WifiBlockGuard::com_comandos(Arc::new(|| Ok(String::new())), Arc::new(|_: &str| None));
+        let nenhuma = WifiBlockGuard::nao_suportada();
+        for (nome, g) in [("sysfs", &sysfs), ("comandos", &comandos), ("nao_suportada", &nenhuma)] {
+            assert!(!g.sonda_real(), "{nome}: uma sonda injetada nunca é a real");
+        }
+        let alvos = [a("198.51.100.10:4048")];
+        let p = comandos.autorizar(&alvos).em_partes().1.expect("a sonda injetada mede «sem WiFi» e emite");
+        assert_eq!(p.origem(), Origem::Verificada, "premissa: a origem continua a dizer o que a medição deu");
+        assert!(p.de_sonda_injetada(), "a proveniência marca a prova da sonda injetada");
+        let flag = AssumeNoWifi::da_linha_de_comando(&["--assume-no-wifi"]).expect("o argumento exato");
+        let p = nenhuma.autorizar_com_override(&alvos, &flag).em_partes().1.expect("override com a sonda inexistente");
+        assert_eq!(p.origem(), Origem::Override);
+        assert!(p.de_sonda_injetada(), "o override de uma sonda injetada também fica marcado");
+        let lo = SaidaAutorizada::so_loopback(&[a("127.0.0.1:4048")]).expect("loopback");
+        assert!(!lo.de_sonda_injetada(), "só loopback não mediu nada: não é injetada");
+        // e o nome não decide: dois nomes diferentes de sondas injetadas, a mesma proveniência
+        assert_ne!(sysfs.name(), comandos.name());
+    }
+
+    // ── TD-040 adenda 4 (P-a): nenhum caminho de build liga `cfg(test)` ───────────────────────────────────
+    //
+    // A recusa das provas injetadas no ponto de efeito depende de `cfg!(test)` ser falso fora dos testes unitários. O
+    // `rustc --test` é o único que o liga — e um `RUSTFLAGS="--cfg test"` deliberado. Este gate reprova essa configuração
+    // nos caminhos de build versionados: a CI, os scripts, a configuração do cargo e os manifestos. Não protege contra
+    // quem controla o compilador à mão (risco residual declarado no accept).
+
+    /// (caminho relativo à raiz, texto) de `.github/`, `scripts/`, `.cargo/` e de todos os `Cargo.toml`.
+    fn ficheiros_de_build() -> Vec<(String, String)> {
+        fn andar(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            let Ok(rd) = std::fs::read_dir(d) else { return };
+            for e in rd {
+                let p = e.unwrap().path();
+                let nome = p.file_name().unwrap().to_string_lossy().to_string();
+                if p.is_dir() {
+                    if !["target", ".git", "node_modules"].contains(&nome.as_str()) {
+                        andar(&p, out)
+                    }
+                } else {
+                    out.push(p)
+                }
+            }
+        }
+        let raiz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").canonicalize().unwrap();
+        let mut todos = Vec::new();
+        for d in [".github", "scripts", ".cargo"] {
+            andar(&raiz.join(d), &mut todos)
+        }
+        for c in ["crates", "integration-tests", "spike"] {
+            let mut v = Vec::new();
+            andar(&raiz.join(c), &mut v);
+            todos.extend(v.into_iter().filter(|p| p.file_name().is_some_and(|n| n == "Cargo.toml")));
+        }
+        todos.push(raiz.join("Cargo.toml"));
+        todos.sort();
+        todos
+            .into_iter()
+            .filter_map(|p| {
+                let t = std::fs::read_to_string(&p).ok()?;
+                Some((p.strip_prefix(&raiz).unwrap().to_string_lossy().replace('\\', "/"), t))
+            })
+            .collect()
+    }
+
+    /// Normaliza (tira espaços, aspas, vírgulas, `=` e parênteses) e procura `--cfgtest`: apanha `--cfg test`,
+    /// `--cfg=test`, `["--cfg", "test"]` e `--cfg 'test'`.
+    fn verificar_sem_cfg_test(ficheiros: &[(String, String)]) {
+        let alvo = concat!("--cfg", "test");
+        for (nome, texto) in ficheiros {
+            for (i, linha) in texto.lines().enumerate() {
+                let n: String = linha.chars().filter(|c| !matches!(c, ' ' | '\t' | '"' | '\'' | ',' | '=' | '[' | ']')).collect();
+                assert!(!n.contains(alvo), "{nome}:{}: liga cfg(test) fora do rustc --test: {linha}", i + 1);
+            }
+        }
+    }
+
+    #[test]
+    fn nenhum_caminho_de_build_liga_cfg_test() {
+        let fs = ficheiros_de_build();
+        for premissa in [".github/workflows/ci.yml", "scripts/release_sign.sh", "crates/led-daemon-bin/Cargo.toml"] {
+            assert!(fs.iter().any(|(n, _)| n == premissa), "premissa: leu {premissa}");
+        }
+        verificar_sem_cfg_test(&fs);
+        let cfg = concat!("--cfg", " test");
+        let iscas = [
+            (".github/workflows/ci.yml", format!("    env:\n      RUSTFLAGS: \"{cfg}\"\n")),
+            ("scripts/release_sign.sh", "RUSTFLAGS='--cfg=test' cargo build --release\n".to_string()),
+            (".cargo/config.toml", "[build]\nrustflags = [\"--cfg\", \"test\"]\n".to_string()),
+            ("Cargo.toml", format!("[profile.release]\nrustflags = [\"{cfg}\"]\n")),
+        ];
+        for (nome, linha) in iscas {
+            let mut v = fs.clone();
+            match v.iter_mut().find(|(n, _)| n == nome) {
+                Some((_, t)) => t.push_str(&linha),
+                None => v.push((nome.to_string(), linha.clone())),
+            }
+            assert!(std::panic::catch_unwind(|| verificar_sem_cfg_test(&v)).is_err(), "não visto: {nome}: {linha}");
+        }
+    }
+
 }

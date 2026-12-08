@@ -154,6 +154,15 @@ enum Fonte {
 
 impl WifiBlockGuard {
     /// A guarda de produção: a sonda da plataforma.
+    /// TD-040 adenda 4 (P-a, proveniência): `true` sse esta guarda mede com a sonda REAL do SO. Decide-se pela `Fonte`,
+    /// um campo privado que só os construtores deste módulo escrevem — nunca pelo nome (`name()`), que é só texto.
+    pub(crate) fn sonda_real(&self) -> bool {
+        match self.fonte {
+            Fonte::Real => true,
+            Fonte::Sysfs(_) | Fonte::Comandos { .. } | Fonte::NaoSuportada => false,
+        }
+    }
+
     pub fn real() -> Self {
         WifiBlockGuard { fonte: Fonte::Real }
     }
@@ -1446,8 +1455,10 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         v.visit_file(&producao());
         v.0.sort();
         // TD-040 (Q8, P1): + os construtores da fonte da guarda; a prova vive em `saida_autorizada.rs`.
+        // TD-040 adenda 4 (P-a): + `sonda_real`, `pub(crate)` — o predicado interno da proveniência da prova (só o crate o
+        // vê; o `saida_autorizada.rs` é módulo irmão e precisa dele).
         assert_eq!(v.0, ["NetworkGuard", "NetworkPolicyError", "PermissiveGuard", "WifiBlockGuard", "impl fn com_comandos",
-            "impl fn com_sysfs", "impl fn nao_suportada", "impl fn real"]);
+            "impl fn com_sysfs", "impl fn nao_suportada", "impl fn real", "impl fn sonda_real"]);
     }
 
     // ── R8.5c, correção por classe: os ADAPTADORES do macOS, com saídas REAIS capturadas (A1/A2/A4/A5) ───────────

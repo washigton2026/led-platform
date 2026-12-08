@@ -51,4 +51,9 @@ disallowed-methods = [
     { path = "led_player::DdpOutput::with_format", reason = "TD-040: primitiva de saída" },
     { path = "led_player::DdpOutput::bound", reason = "TD-040: primitiva de saída" },
     { path = "led_player::DdpOutput::with_limits", reason = "TD-040: primitiva de saída" },
+    # TD-040 adenda 4 (A1): uma guarda com sonda injetada emite provas marcadas `de_sonda_injetada` (recusadas no
+    # `OutputManager::open` fora dos testes unitários); o lint impede, além disso, que a produção as construa.
+    { path = "led_hal::WifiBlockGuard::com_sysfs", reason = "TD-040: sonda injetada só nos testes" },
+    { path = "led_hal::WifiBlockGuard::com_comandos", reason = "TD-040: sonda injetada só nos testes" },
+    { path = "led_hal::WifiBlockGuard::nao_suportada", reason = "TD-040: sonda injetada só nos testes" },
 ]

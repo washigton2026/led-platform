@@ -9,7 +9,8 @@
 # (1.100.1: um `use std::net::{…}` deixou de disparar o lint e 5 `expect` ficaram por cumprir). Sem este passo, um
 # clippy novo que deixe de apanhar uma forma passaria em silêncio: o C0 continua verde.
 #
-#   A. As 7 formas do falsificador (P2, P2a, P2b em thread_local!, P2c, P2d2, P2e2, P2f): cada patch em
+#   A. As 7 formas do falsificador (P2, P2a, P2b em thread_local!, P2c, P2d2, P2e2, P2f) e a P2inj (a sonda injetada
+#      dentro de `vec![…]`, o A1 da ronda 1 do G2 — TD-040 adenda 4): cada patch em
 #      td040_canarios/ é aplicado ao HEAD, corre o MESMO comando do passo Clippy, e o resultado TEM de ter exit != 0,
 #      0 `error[E` e pelo menos um `error: use of a disallowed type|method` numa linha que o patch acrescenta.
 #   B. N-cobertura (KB-016: o clippy ignora em silêncio uma entrada do clippy.toml que não resolve): uma sentinela por
@@ -21,10 +22,10 @@
 set -euo pipefail
 
 DIR=scripts/gates/td040_canarios
-FORMAS=(P2 P2a P2b P2c P2d2 P2e2 P2f)
+FORMAS=(P2 P2a P2b P2c P2d2 P2e2 P2f P2inj)
 # id:crate:clippy.toml:piso
 NCOB=(
-  "NCOB-D:led-daemon-bin:crates/led-daemon-bin/clippy.toml:41"
+  "NCOB-D:led-daemon-bin:crates/led-daemon-bin/clippy.toml:44"
   "NCOB-P:led-protocols:crates/led-protocols/clippy.toml:15"
 )
 CLIPPY=(cargo clippy --workspace --all-targets --locked -- -D warnings)
