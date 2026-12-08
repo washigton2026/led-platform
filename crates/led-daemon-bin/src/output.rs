@@ -2671,8 +2671,9 @@ mod tests {
     #[test]
     fn os_7_testes_movidos_estao_declarados_e_compilados() {
         let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let lib = std::fs::read_to_string(base.join("lib.rs")).unwrap();
-        let modulo = std::fs::read_to_string(base.join("testes_sonda_de_rede.rs")).unwrap();
+        // CRLF → LF: no runner Windows o checkout traz `\r\n` e as iscas abaixo são escritas com `\n` (run 48044995298).
+        let lib = std::fs::read_to_string(base.join("lib.rs")).unwrap().replace("\r\n", "\n");
+        let modulo = std::fs::read_to_string(base.join("testes_sonda_de_rede.rs")).unwrap().replace("\r\n", "\n");
         verificar_modulo_movido(&lib, &modulo);
         // controlos negativos (KB-012): sem o mod, com outro cfg, um #[test] a menos
         let sem_mod = lib.replace("mod testes_sonda_de_rede;", "");

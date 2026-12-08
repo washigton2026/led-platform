@@ -20,6 +20,9 @@
 #
 # Um canário que já não aplica reprova: o canário tem de ser atualizado com o código.
 set -euo pipefail
+# O oráculo lê texto cru: na CI o ambiente traz CARGO_TERM_COLOR=always e o `error:` vinha embrulhado em ANSI, pelo que
+# o P2 morto deu «disallowed=0» (run 48044995298, ubuntu L2691/L2774). Cobre o CLIPPY e o clippy das NCOB.
+export CARGO_TERM_COLOR=never
 
 DIR=scripts/gates/td040_canarios
 FORMAS=(P2 P2a P2b P2c P2d2 P2e2 P2f P2inj)
@@ -86,6 +89,7 @@ corre() { # $1 id, $2 patch, resto = comando → deixa o exit em $code e o log e
   code=$?
   set -e
   repor
+  if grep -aqF $'\x1b[' "$log"; then falha "$id: o log tem sequências ANSI (ESC[) — o oráculo leria 0 erros."; fi
   if grep -aqE '^error\[E[0-9]+\]' "$log"; then cat "$log"; falha "$id não compilou — não prova nada."; fi
   if [ "$code" -eq 0 ]; then cat "$log"; falha "$id sobreviveu (exit 0) — o clippy deixou de apanhar esta forma."; fi
 }
