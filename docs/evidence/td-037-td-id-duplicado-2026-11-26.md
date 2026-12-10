@@ -1,7 +1,7 @@
 # TD-037 — o audit_gate passa a reprovar td_id duplicado (regra 7)
 git-hash: b4c3b7a
-watched: scripts/audit_gate.py sha256:33b55ed0ae7bf75f9b9d55c04d5fbf1b17b65adc7b36d5384ec103ba28ffeb88
-watched: tests/test_audit_gate.py sha256:e723fc98c91d0125d732d874190a8b84c859ef85a551434e566a27e0f736355d
+watched: scripts/audit_gate.py sha256:dae64170e05e8e35d9d4ee442b1390c34af87b94b3162d9bb0494c9c9004b1d3
+watched: tests/test_audit_gate.py sha256:42e8ce69e4656c51621cee8bab855ec89fb975a3aa37e8562314fcbc20afbbef
 data: 2026-11-26
 
 # PORQUE EXISTE
@@ -86,3 +86,16 @@ CI: 140462685726 L257  Result: 0 Critical, 0 Warning, 23 OK · 11 open · 2 wont
 #   Tests: 38 passed, 0 failed
 # RESULTADO: verde LOCAL (38/38, exit 0). CI do PR: NOT_MEASURED.
 # Log: ~/lumyx-evidence/2026-12-08-td040-adenda4-ronda2/C1-test_audit_gate.log (sha256 895ceebda262ced1bbf80f455ac51a97d5ec673923351b07b77c1cdd38e969e2).
+
+## Regenerado na adenda 5 P-b do TD-040 (regra 3 do audit_gate; P6: evidência LOCAL, macOS x86_64, conta como prova
+## só depois da CI do PR). Os watched scripts/audit_gate.py e tests/test_audit_gate.py mudaram (patches-v3 0001/0002; sandbox d62c95f, b1ca988; árvore 9d2f0b88).
+## A região de prova acima NÃO foi substituída; a re-prova desta fatia fica aqui, fora dela.
+# Python 3.14.7 · data 2026-12-10 · corrida com as 3 evidências (4 TD) desta fatia já atualizadas (antes delas: 38/39, só
+#   test_gate_accepts_good_ledger falhava — o ledger real com 4 Critical stale: TD-026, 027, 028, 037)
+# $ python3 -I tests/test_audit_gate.py   → exit 0
+#   test test_td_id_duplicado_e_critical ... ok
+#   test test_required_test_com_caminho_completo_nao_aceita_homonimo ... ok
+#   test test_gate_accepts_good_ledger ... ok
+#   test_audit_gate: 39 passed; 0 failed
+# RESULTADO: verde LOCAL (39/39, exit 0). CI do PR: NOT_MEASURED.
+# Log: ~/lumyx-evidence/2026-12-10-td040-adenda5/mac/P3-gate-suite-DEPOIS.log (sha256 5d85e8efa6e0d6aa36b31eb89bf36fe87f0b6c77fdcf56e814259a60d3c12cb7).

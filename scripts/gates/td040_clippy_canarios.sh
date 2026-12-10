@@ -17,6 +17,8 @@
 #      crate usa cada entrada uma vez; cada entrada do clippy.toml do HEAD (sem as `allow-invalid`) TEM de aparecer
 #      pelo nome num `error`, com um piso no nº de entradas.
 #   C. A árvore é reposta depois de cada canário e tem de estar limpa no fim.
+#   D. (adenda 5) A prova injetada é recusada num build RELEASE (o teste de integração e o da proveniência).
+#   E. (adenda 5) Censo: cada nome de td040_censo_testes.txt aparece no `--list` do seu alvo (A6a).
 #
 # Um canário que já não aplica reprova: o canário tem de ser atualizado com o código.
 set -euo pipefail
@@ -114,3 +116,37 @@ done
 trap - EXIT
 if [ -n "$(git status --porcelain)" ]; then git status --porcelain; falha "a árvore não ficou reposta depois dos canários."; fi
 echo "td040 canários: ${#FORMAS[@]} formas mortas, ${#NCOB[@]} N-coberturas completas, árvore reposta."
+
+# ── D. (adenda 5, P-b) a prova injetada é recusada num build RELEASE ─────────────────────────────────────────────
+# A ronda G2 sobre a8b05c3 achou A2o/A2r: condicionar a recusa (ou a marca) a `cfg!(debug_assertions)` deixava o
+# release abrir a saída com tudo verde, porque a CI só corre debug. O estrutural de forma exata fecha a classe; isto é
+# a defesa em profundidade, em execução.
+rel="$OUT/D-release.log"
+set +e
+cargo test --release --locked -p led-daemon-bin --test prova_injetada_recusada > "$rel" 2>&1; c1=$?
+cargo test --release --locked -p led-hal --lib saida_autorizada::tests::a_proveniencia_vem_da_fonte_e_nao_do_nome >> "$rel" 2>&1; c2=$?
+set -e
+if grep -aqF $'\x1b[' "$rel"; then falha "D: o log do release tem sequências ANSI."; fi
+if [ "$c1" -ne 0 ] || [ "$c2" -ne 0 ]; then cat "$rel"; falha "D: release com a prova injetada (exits $c1/$c2)."; fi
+n=$(grep -ac '^test result: ok\. 1 passed; 0 failed' "$rel" || true)
+if [ "$n" -ne 2 ]; then cat "$rel"; falha "D: esperados 2 resultados «1 passed; 0 failed» no release, vistos $n."; fi
+echo "release: prova_injetada_recusada e a_proveniencia_vem_da_fonte_e_nao_do_nome ok (exits $c1/$c2)."
+
+# ── E. (adenda 5, P-b) censo: os testes do TD-040 estão compilados e listados ─────────────────────────────────────
+CENSO=scripts/gates/td040_censo_testes.txt
+esperados=$(grep -v '^#' "$CENSO" | grep -c . || true)
+if [ "$esperados" -lt 56 ]; then falha "E: o censo tem $esperados nomes (piso 56)."; fi
+falta=0
+while read -r pac alvo; do
+  if [ "$alvo" = lib ]; then sel=(--lib); else sel=(--test "${alvo#test:}"); fi
+  lst="$OUT/E-$pac-${alvo//:/_}.txt"
+  set +e
+  cargo test --locked -q -p "$pac" "${sel[@]}" -- --list --format terse > "$lst" 2>"$lst.err"; c=$?
+  set -e
+  if [ "$c" -ne 0 ]; then cat "$lst.err"; falha "E: --list de $pac $alvo falhou (exit $c)."; fi
+  while read -r nome; do
+    if ! grep -qxF "$nome: test" "$lst"; then echo "em falta: $pac $alvo $nome"; falta=$((falta + 1)); fi
+  done < <(grep -v '^#' "$CENSO" | awk -v p="$pac" -v a="$alvo" '$1 == p && $2 == a {print $3}')
+done < <(grep -v '^#' "$CENSO" | awk 'NF {print $1, $2}' | sort -u)
+if [ "$falta" -ne 0 ]; then falha "E: $falta testes do TD-040 não estão compilados/listados."; fi
+echo "censo: $esperados testes do TD-040 listados, falta=0."

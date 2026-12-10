@@ -536,6 +536,126 @@ mod tests {
         assert_ne!(sysfs.name(), comandos.name());
     }
 
+    // ── TD-040 adenda 5 (P-b): os pontos de decisão da proveniência têm a FORMA EXATA ─────────────────────
+    //
+    // A ronda G2 sobre a8b05c3 (2026-12-09) achou A2r: `let injetada = !self.sonda_real() && cfg!(debug_assertions);`
+    // deixava a prova de uma sonda injetada sem marca em release, com a suite toda verde (a CI só corre debug). Qualquer
+    // conjunção que seja verdadeira na CI e falsa em produção (`cfg!(…)`, `env!`, `std::env`, …) faz o mesmo. Por isso
+    // não se procuram palavras: cada ponto de decisão tem de ser, token a token, a forma aceite.
+    //   1. `autorizar_com`: exatamente um `let injetada = !self.sonda_real();` e o literal usa o campo abreviado
+    //      `injetada`; `so_loopback`: `injetada: false`.
+    //   2. `de_sonda_injetada()`: o corpo é `{ self.injetada }`; nenhum outro acesso a `.injetada` em produção.
+    //   3. `WifiBlockGuard::sonda_real()` (network_guard.rs): o `match` aceite, braço a braço.
+
+    fn forma(src: &str) -> String {
+        tokens(&syn::parse_str::<syn::Expr>(src).expect("forma aceite parse"))
+    }
+
+    fn verificar_proveniencia_exata(saida: &syn::File, guarda: &syn::File) {
+        use syn::visit::Visit;
+        #[derive(Default)]
+        struct V { atual: Vec<String>, lets: Vec<(String, String)>, campos: Vec<(String, String)>, acessos: Vec<String>, getter: Vec<String> }
+        impl<'ast> Visit<'ast> for V {
+            fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+                if !e_cfg_test(&m.attrs) { syn::visit::visit_item_mod(self, m); }
+            }
+            fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+                if f.sig.ident == "de_sonda_injetada" { self.getter.push(tokens(&f.block)); }
+                self.atual.push(f.sig.ident.to_string());
+                syn::visit::visit_impl_item_fn(self, f);
+                self.atual.pop();
+            }
+            fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+                self.atual.push(f.sig.ident.to_string());
+                syn::visit::visit_item_fn(self, f);
+                self.atual.pop();
+            }
+            fn visit_local(&mut self, l: &'ast syn::Local) {
+                if tokens(&l.pat) == "injetada" {
+                    let init = l.init.as_ref().map(|i| tokens(&i.expr)).unwrap_or_default();
+                    self.lets.push((self.atual.last().cloned().unwrap_or_default(), init));
+                }
+                syn::visit::visit_local(self, l);
+            }
+            fn visit_expr_struct(&mut self, e: &'ast syn::ExprStruct) {
+                if e.path.segments.last().is_some_and(|s| s.ident == "SaidaAutorizada" || s.ident == "Self") {
+                    for c in &e.fields {
+                        if tokens(&c.member) == "injetada" {
+                            let valor = if c.colon_token.is_some() { tokens(&c.expr) } else { "<abreviado>".to_string() };
+                            self.campos.push((self.atual.last().cloned().unwrap_or_default(), valor));
+                        }
+                    }
+                }
+                syn::visit::visit_expr_struct(self, e);
+            }
+            fn visit_expr_field(&mut self, e: &'ast syn::ExprField) {
+                if tokens(&e.member) == "injetada" { self.acessos.push(self.atual.last().cloned().unwrap_or_default()); }
+                syn::visit::visit_expr_field(self, e);
+            }
+        }
+        let mut v = V::default();
+        v.visit_file(saida);
+        assert_eq!(v.lets, vec![("autorizar_com".to_string(), forma("!self.sonda_real()"))],
+            "o único `let injetada` é `!self.sonda_real()` em autorizar_com (A2r)");
+        let mut campos = v.campos.clone();
+        campos.sort();
+        assert_eq!(campos, vec![("autorizar_com".to_string(), "<abreviado>".to_string()), ("so_loopback".to_string(), "false".to_string())],
+            "o campo injetada: abreviado em autorizar_com, `false` em so_loopback");
+        assert_eq!(v.getter, vec![tokens(&syn::parse_str::<syn::Block>("{ self.injetada }").unwrap())],
+            "de_sonda_injetada() devolve o campo e nada mais");
+        assert_eq!(v.acessos, vec!["de_sonda_injetada".to_string()], "o campo injetada só é lido no getter");
+        // 3. o `match` de sonda_real, na guarda
+        let mut corpo = None;
+        for it in &guarda.items {
+            if let syn::Item::Impl(i) = it {
+                if tokens(&i.self_ty) == "WifiBlockGuard" {
+                    for ii in &i.items {
+                        if let syn::ImplItem::Fn(x) = ii {
+                            if x.sig.ident == "sonda_real" { assert!(corpo.is_none(), "sonda_real definida duas vezes"); corpo = Some(tokens(&x.block)); }
+                        }
+                    }
+                }
+            }
+        }
+        let aceite = tokens(&syn::parse_str::<syn::Block>(
+            "{ match self.fonte { Fonte::Real => true, Fonte::Sysfs(_) | Fonte::Comandos { .. } | Fonte::NaoSuportada => false, } }",
+        ).unwrap());
+        assert_eq!(corpo.expect("WifiBlockGuard::sonda_real existe"), aceite, "sonda_real(): só Fonte::Real é real, sem condições");
+    }
+
+    #[test]
+    fn os_pontos_de_decisao_da_proveniencia_tem_a_forma_exata() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let saida = std::fs::read_to_string(src.join("saida_autorizada.rs")).unwrap().replace("\r\n", "\n");
+        let guarda = std::fs::read_to_string(src.join("network_guard.rs")).unwrap().replace("\r\n", "\n");
+        let p = |s: &str| syn::parse_file(s).expect("parse");
+        verificar_proveniencia_exata(&p(&saida), &p(&guarda));
+        // controlos negativos (KB-012): cada mutação muda o código de produção e tem de reprovar.
+        let lets = "let injetada = !self.sonda_real();";
+        let isca_saida = [
+            ("A2r debug_assertions", saida.replacen(lets, "let injetada = !self.sonda_real() && cfg!(debug_assertions);", 1)),
+            ("A2r env", saida.replacen(lets, "let injetada = !self.sonda_real() && std::env::var(\"CI\").is_ok();", 1)),
+            ("injetada sempre false", saida.replacen(lets, "let injetada = false;", 1)),
+            ("let de novo", saida.replacen(lets, "let injetada = !self.sonda_real(); let injetada = injetada && cfg!(test);", 1)),
+            ("campo com valor", saida.replacen("sonda: self.name(), injetada })", "sonda: self.name(), injetada: injetada && cfg!(test) })", 1)),
+            ("so_loopback true", saida.replacen("sonda: \"nenhuma (so loopback)\", injetada: false", "sonda: \"nenhuma (so loopback)\", injetada: cfg!(test)", 1)),
+            ("getter condicionado", saida.replacen("        self.injetada\n", "        self.injetada && cfg!(debug_assertions)\n", 1)),
+        ];
+        for (nome, s) in isca_saida {
+            assert_ne!(s, saida, "premissa: a isca «{nome}» mudou o ficheiro");
+            assert!(std::panic::catch_unwind(|| verificar_proveniencia_exata(&p(&s), &p(&guarda))).is_err(), "não visto: {nome}");
+        }
+        let braco = "Fonte::Real => true,";
+        let isca_guarda = [
+            ("sonda_real com cfg", guarda.replacen(braco, "Fonte::Real => true, Fonte::Comandos { .. } if cfg!(debug_assertions) => true,", 1)),
+            ("comandos real", guarda.replacen("Fonte::Sysfs(_) | Fonte::Comandos { .. } | Fonte::NaoSuportada => false,", "Fonte::Sysfs(_) | Fonte::NaoSuportada => false, Fonte::Comandos { .. } => true,", 1)),
+        ];
+        for (nome, g) in isca_guarda {
+            assert_ne!(g, guarda, "premissa: a isca «{nome}» mudou o ficheiro");
+            assert!(std::panic::catch_unwind(|| verificar_proveniencia_exata(&p(&saida), &p(&g))).is_err(), "não visto: {nome}");
+        }
+    }
+
     // ── TD-040 adenda 4 (P-a): nenhum caminho de build liga `cfg(test)` ───────────────────────────────────
     //
     // A recusa das provas injetadas no ponto de efeito depende de `cfg!(test)` ser falso fora dos testes unitários. O

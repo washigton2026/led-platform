@@ -2143,6 +2143,68 @@ mod tests {
         );
     }
 
+    // ── TD-040 adenda 5 (P-b): a recusa por proveniência tem a FORMA EXATA ──────────────────────────────────
+    //
+    // A ronda G2 sobre a8b05c3 (2026-12-09) achou A2o: `if prova.de_sonda_injetada() && !cfg!(test) &&
+    // cfg!(debug_assertions)` deixava um build release abrir a saída com a prova de uma sonda injetada, e o estrutural da
+    // adenda 4 (que procurava as palavras) continuava verde. A 1.ª instrução do `open` tem de ser, token a token:
+    //   if prova.de_sonda_injetada() && !cfg!(test) { return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, …)); }
+    // sem `else`, com um só `return Err(…PermissionDenied…)` no bloco.
+
+    fn verificar_recusa_exata(f: &syn::File) {
+        let mut open = None;
+        for it in &f.items {
+            if let syn::Item::Impl(i) = it {
+                if tokens(&i.self_ty) == "OutputManager" {
+                    for ii in &i.items {
+                        if let syn::ImplItem::Fn(x) = ii {
+                            if x.sig.ident == "open" { assert!(open.is_none(), "dois open"); open = Some(x.block.clone()); }
+                        }
+                    }
+                }
+            }
+        }
+        let open = open.expect("OutputManager::open existe");
+        let primeira = open.stmts.first().expect("o open tem instruções");
+        let syn::Stmt::Expr(syn::Expr::If(se), _) = primeira else {
+            panic!("a 1.ª instrução do open é o `if` da recusa por proveniência: {}", tokens(primeira))
+        };
+        let aceite = tokens(&syn::parse_str::<syn::Expr>("prova.de_sonda_injetada() && !cfg!(test)").unwrap());
+        assert_eq!(tokens(&se.cond), aceite, "a condição da recusa é exatamente a aceite (A2o)");
+        assert!(se.else_branch.is_none(), "a recusa não tem else");
+        assert_eq!(se.then_branch.stmts.len(), 1, "o bloco da recusa tem uma só instrução");
+        let corpo = tokens(&se.then_branch.stmts[0]);
+        assert!(
+            corpo.starts_with("return Err (std :: io :: Error :: new (std :: io :: ErrorKind :: PermissionDenied ,"),
+            "a recusa devolve PermissionDenied: {corpo}"
+        );
+    }
+
+    #[test]
+    fn a_recusa_por_proveniencia_tem_a_forma_exata() {
+        let src = include_str!("output.rs").replace("\r\n", "\n");
+        let p = |s: &str| syn::parse_file(s).expect("parse");
+        verificar_recusa_exata(&p(&src));
+        let cond = "        if prova.de_sonda_injetada() && !cfg!(test) {\n";
+        assert_eq!(src.matches(cond).count(), 1, "premissa: a condição aparece uma vez, no open");
+        // KB-012: cada mutação do código de produção tem de reprovar.
+        let iscas = [
+            ("A2o debug_assertions", src.replacen(cond, "        if prova.de_sonda_injetada() && !cfg!(test) && cfg!(debug_assertions) {\n", 1)),
+            // montado com concat!: o tests/sonda_de_rede.rs (a_flag_nao_vem_do_ambiente) reprova o texto da leitura do
+            // ambiente no src, mesmo numa string.
+            ("env da CI", src.replacen(cond, concat!("        if prova.de_sonda_injetada() && !cfg!(test) && std::en", "v::va", "r(\"GITHUB_ACTIONS\").is_ok() {\n"), 1)),
+            ("feature", src.replacen(cond, "        if prova.de_sonda_injetada() && !cfg!(test) && !cfg!(feature = \"x\") {\n", 1)),
+            ("ou em vez de e", src.replacen(cond, "        if prova.de_sonda_injetada() || !cfg!(test) {\n", 1)),
+            ("instrução antes", src.replacen(cond, "        let _ = 0;\n        if prova.de_sonda_injetada() && !cfg!(test) {\n", 1)),
+            ("cfg trocado", src.replacen(cond, "        if prova.de_sonda_injetada() && !cfg!(debug_assertions) {\n", 1)),
+            ("Ok em vez de Err", src.replacen("            return Err(std::io::Error::new(\n                std::io::ErrorKind::PermissionDenied,\n                format!(\"prova de sonda injetada", "            return Ok(Self::sem_alvos()); #[allow(unreachable_code)] return Err(std::io::Error::new(\n                std::io::ErrorKind::PermissionDenied,\n                format!(\"prova de sonda injetada", 1)),
+        ];
+        for (nome, s) in iscas {
+            assert_ne!(s, src, "premissa: a isca «{nome}» mudou o ficheiro");
+            assert!(std::panic::catch_unwind(|| verificar_recusa_exata(&p(&s))).is_err(), "não visto: {nome}");
+        }
+    }
+
     #[test]
     fn as_primitivas_de_saida_so_abrem_no_output_manager_open_depois_da_cobertura() {
         let nomes = primitivas_derivadas();
@@ -2601,8 +2663,8 @@ mod tests {
         assert_eq!(vistos, esperado, "TEST-NET-1 fora da exceção declarada à regra «só loopback»");
     }
 
-    #[test]
-    fn so_o_sonda_de_rede_usa_test_net_1() {
+    /// Os fontes `.rs` do workspace (fora de target/, .git/ e node_modules/), com o caminho relativo à raiz.
+    fn fontes_rs_do_workspace() -> Vec<(String, String)> {
         fn andar(raiz: &std::path::Path, d: &std::path::Path, out: &mut Vec<(String, String)>) {
             for e in std::fs::read_dir(d).unwrap() {
                 let p = e.unwrap().path();
@@ -2611,7 +2673,7 @@ mod tests {
                     if !["target", ".git", "node_modules"].contains(&nome.as_str()) { andar(raiz, &p, out) }
                 } else if nome.ends_with(".rs") {
                     let rel = p.strip_prefix(raiz).unwrap().to_string_lossy().replace('\\', "/");
-                    out.push((rel, std::fs::read_to_string(&p).unwrap()));
+                    out.push((rel, std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n")));
                 }
             }
         }
@@ -2619,6 +2681,12 @@ mod tests {
         let mut fontes = Vec::new();
         andar(&raiz, &raiz, &mut fontes);
         assert!(fontes.len() >= 200, "premissa: leu o workspace ({})", fontes.len());
+        fontes
+    }
+
+    #[test]
+    fn so_o_sonda_de_rede_usa_test_net_1() {
+        let fontes = fontes_rs_do_workspace();
         for f in EXCECAO_SO_LOOPBACK {
             assert!(fontes.iter().any(|(n, _)| n == f), "premissa: viu o {f}");
         }
@@ -2631,6 +2699,81 @@ mod tests {
         for f in EXCECAO_SO_LOOPBACK {
             let sem: Vec<(String, String)> = fontes.iter().filter(|(n, _)| n != f).cloned().collect();
             assert!(std::panic::catch_unwind(|| verificar_excecao(&sem)).is_err(), "a exceção sem TEST-NET-1 em {f} não vista");
+        }
+    }
+
+    // ── TD-040 adenda 5 (P-b): TEST-NET-2/3 só em código de teste, num conjunto exato de ficheiros ─────────
+    //
+    // A ronda G2 sobre a8b05c3 notou que a regra «só loopback» (accept-v4, adenda 1) só fixava TEST-NET-1, e que o A2 e o
+    // teste de integração da recusa usam 198.51.100.0/24 e 203.0.113.0/24: com o código certo nunca chegam a um socket
+    // (são alvos que a prova tem de RECUSAR), mas com um mutante (A2o) fez-se connect a 198.51.100.10. Decisão do
+    // proprietário (adenda 5): exceção declarada, por conjunto exato, e o literal nunca em código de produção. Os dois
+    // usos anteriores ao TD-040 (led-protocols/bind.rs e led-player) são endereços de BIND que têm de falhar.
+    const TEST_NET_2: &str = concat!("198.51.100", ".");
+    const TEST_NET_3: &str = concat!("203.0.113", ".");
+    const EXCECAO_TEST_NET_2_3: [&str; 5] = [
+        "crates/led-daemon-bin/src/output.rs",
+        "crates/led-daemon-bin/tests/prova_injetada_recusada.rs",
+        "crates/led-hal/src/saida_autorizada.rs",
+        "crates/led-protocols/src/bind.rs",
+        "crates/led-player/src/lib.rs",
+    ];
+
+    /// Literais de string com TEST-NET-2/3 FORA de módulos `#[cfg(test)]` (só para ficheiros de src/).
+    fn test_net_2_3_em_producao(fonte: &str) -> Vec<String> {
+        use syn::visit::Visit;
+        struct V(Vec<String>);
+        impl<'ast> Visit<'ast> for V {
+            fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+                let teste = m.attrs.iter().any(|a| {
+                    let t = a.meta.to_token_stream().to_string();
+                    a.path().is_ident("cfg") && (t == "cfg (test)" || t.starts_with("cfg (all (test ,"))
+                });
+                if !teste { syn::visit::visit_item_mod(self, m) }
+            }
+            fn visit_lit_str(&mut self, l: &'ast syn::LitStr) {
+                let v = l.value();
+                if v.contains(TEST_NET_2) || v.contains(TEST_NET_3) { self.0.push(v) }
+            }
+            fn visit_macro(&mut self, m: &'ast syn::Macro) {
+                let t = m.tokens.to_string();
+                if t.contains(TEST_NET_2) || t.contains(TEST_NET_3) { self.0.push(t) }
+            }
+        }
+        let mut v = V(vec![]);
+        v.visit_file(&syn::parse_file(fonte).expect("parse"));
+        v.0
+    }
+
+    fn verificar_test_net_2_3(ficheiros: &[(String, String)]) {
+        let vistos: BTreeSet<String> = ficheiros.iter()
+            .filter(|(_, t)| t.contains(TEST_NET_2) || t.contains(TEST_NET_3)).map(|(n, _)| n.clone()).collect();
+        let esperado: BTreeSet<String> = EXCECAO_TEST_NET_2_3.iter().map(|s| s.to_string()).collect();
+        assert_eq!(vistos, esperado, "TEST-NET-2/3 fora da exceção declarada (adenda 5)");
+        for (n, t) in ficheiros {
+            if n.contains("/src/") && vistos.contains(n) {
+                let achados = test_net_2_3_em_producao(t);
+                assert!(achados.is_empty(), "{n}: TEST-NET-2/3 em código de produção: {achados:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_net_2_e_3_so_em_testes_e_no_conjunto_declarado() {
+        let fontes = fontes_rs_do_workspace();
+        for f in EXCECAO_TEST_NET_2_3 {
+            assert!(fontes.iter().any(|(n, _)| n == f), "premissa: viu o {f}");
+        }
+        verificar_test_net_2_3(&fontes);
+        // KB-012: um ficheiro novo com TEST-NET-2; o literal fora do mod tests de um ficheiro da exceção; num macro.
+        let mut mais = fontes.clone();
+        mais.push(("crates/led-daemon-bin/tests/e2e_output.rs".into(), format!("const A: &str = \"{TEST_NET_2}10:4048\";")));
+        assert!(std::panic::catch_unwind(|| verificar_test_net_2_3(&mais)).is_err(), "um ficheiro novo com TEST-NET-2 não visto");
+        for isca in [format!("pub const ALVO: &str = \"{TEST_NET_3}7:4048\";"), format!("pub fn alvo() -> String {{ format!(\"{TEST_NET_2}{{}}\", 10) }}")] {
+            let prod: Vec<(String, String)> = fontes.iter().map(|(n, t)| {
+                if n == "crates/led-player/src/lib.rs" { (n.clone(), format!("{isca}\n{t}")) } else { (n.clone(), t.clone()) }
+            }).collect();
+            assert!(std::panic::catch_unwind(|| verificar_test_net_2_3(&prod)).is_err(), "TEST-NET em produção não visto: {isca}");
         }
     }
 
@@ -2650,20 +2793,36 @@ mod tests {
         "o_rig_de_5_alvos_pelo_cli_e_pelo_ipc",
     ];
 
+    // TD-040 adenda 5 (P-b): a ronda G2 sobre a8b05c3 achou A6a — `#[cfg_attr(test, cfg(any()))]` antes do
+    // `#[cfg(all(test, unix))] mod testes_sonda_de_rede;` tirava os 7 testes da compilação com tudo verde (este estrutural
+    // só lia os atributos `cfg`). Agora os atributos (fora de `doc`) têm de ser EXATAMENTE os aceites: na declaração do
+    // módulo, no topo do ficheiro e em cada teste. O censo de nomes do script td040 (secção D) confirma-o em execução.
+    fn atributos(attrs: &[syn::Attribute]) -> Vec<String> {
+        attrs.iter().filter(|a| !a.path().is_ident("doc")).map(|a| a.to_token_stream().to_string()).collect()
+    }
+
     fn verificar_modulo_movido(lib: &str, modulo: &str) {
         let lib = syn::parse_file(lib).expect("lib.rs parse");
-        let decl: Vec<String> = lib.items.iter().filter_map(|it| match it {
-            syn::Item::Mod(m) if m.ident == "testes_sonda_de_rede" && m.content.is_none() => Some(
-                m.attrs.iter().filter(|a| a.path().is_ident("cfg")).map(|a| a.to_token_stream().to_string()).collect::<String>(),
-            ),
+        let decl: Vec<Vec<String>> = lib.items.iter().filter_map(|it| match it {
+            syn::Item::Mod(m) if m.ident == "testes_sonda_de_rede" => {
+                assert!(m.content.is_none(), "o módulo é o ficheiro src/testes_sonda_de_rede.rs");
+                Some(atributos(&m.attrs))
+            }
             _ => None,
         }).collect();
-        assert_eq!(decl, vec!["# [cfg (all (test , unix))]".to_string()], "lib.rs: `#[cfg(all(test, unix))] mod testes_sonda_de_rede;`");
+        assert_eq!(decl, vec![vec!["# [cfg (all (test , unix))]".to_string()]],
+            "lib.rs: exatamente `#[cfg(all(test, unix))] mod testes_sonda_de_rede;` (A6a)");
         let f = syn::parse_file(modulo).expect("testes_sonda_de_rede.rs parse");
-        let testes: BTreeSet<String> = f.items.iter().filter_map(|it| match it {
-            syn::Item::Fn(func) if func.attrs.iter().any(|a| a.path().is_ident("test")) => Some(func.sig.ident.to_string()),
-            _ => None,
-        }).collect();
+        assert_eq!(atributos(&f.attrs), vec!["# ! [cfg (all (test , unix))]".to_string()], "o topo do ficheiro: só `#![cfg(all(test, unix))]`");
+        let mut testes = BTreeSet::new();
+        for it in &f.items {
+            if let syn::Item::Fn(func) = it {
+                if func.attrs.iter().any(|a| a.path().is_ident("test")) {
+                    assert_eq!(atributos(&func.attrs), vec!["# [test]".to_string()], "{}: só `#[test]`", func.sig.ident);
+                    testes.insert(func.sig.ident.to_string());
+                }
+            }
+        }
         let esperado: BTreeSet<String> = TESTES_MOVIDOS.iter().map(|s| s.to_string()).collect();
         assert_eq!(testes, esperado, "os 7 testes movidos (accept v4 adenda 4)");
     }
@@ -2679,8 +2838,19 @@ mod tests {
         let sem_mod = lib.replace("mod testes_sonda_de_rede;", "");
         let outro_cfg = lib.replace("#[cfg(all(test, unix))]\nmod testes_sonda_de_rede;", "#[cfg(all(test, windows))]\nmod testes_sonda_de_rede;");
         let um_a_menos = modulo.replacen("#[test]", "", 1);
-        assert_ne!(outro_cfg, lib, "premissa: a isca do cfg mudou o lib.rs");
-        for (nome, l, m) in [("sem mod", &sem_mod, &modulo), ("outro cfg", &outro_cfg, &modulo), ("um #[test] a menos", &lib, &um_a_menos)] {
+        // adenda 5: A6a e as variantes de atributo extra
+        let a6a = lib.replace("#[cfg(all(test, unix))]\nmod testes_sonda_de_rede;", "#[cfg_attr(test, cfg(any()))]\n#[cfg(all(test, unix))]\nmod testes_sonda_de_rede;");
+        // o atributo `path` monta-se com concat! para o censo dos lints (que proíbe `#[path` no fonte) não o contar.
+        let path = lib.replace("#[cfg(all(test, unix))]\nmod testes_sonda_de_rede;", concat!("#[cfg(all(test, unix))]\n#[", "path = \"outro.rs\"]\nmod testes_sonda_de_rede;"));
+        let topo = modulo.replacen("#![cfg(all(test, unix))]", "#![cfg(all(test, unix))]\n#![cfg_attr(test, cfg(any()))]", 1);
+        let ignore = modulo.replacen("#[test]", "#[test]\n#[ignore]", 1);
+        let cfg_teste = modulo.replacen("#[test]", "#[test]\n#[cfg(any())]", 1);
+        for (isca, original) in [(&outro_cfg, &lib), (&a6a, &lib), (&path, &lib), (&topo, &modulo), (&ignore, &modulo), (&cfg_teste, &modulo)] {
+            assert_ne!(isca, original, "premissa: a isca mudou o ficheiro");
+        }
+        for (nome, l, m) in [("sem mod", &sem_mod, &modulo), ("outro cfg", &outro_cfg, &modulo), ("um #[test] a menos", &lib, &um_a_menos),
+                             ("A6a cfg_attr", &a6a, &modulo), ("atributo path", &path, &modulo), ("cfg_attr no topo", &lib, &topo),
+                             ("#[ignore]", &lib, &ignore), ("#[cfg(any())] num teste", &lib, &cfg_teste)] {
             let (l, m) = (l.clone(), m.clone());
             assert!(std::panic::catch_unwind(move || verificar_modulo_movido(&l, &m)).is_err(), "não visto: {nome}");
         }

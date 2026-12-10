@@ -693,6 +693,26 @@ def test_required_test_com_dois_nomes_um_failed_e_vermelho():
     print("✅ test_required_test_com_dois_nomes_um_failed_e_vermelho: PASS")
 
 
+def test_required_test_com_caminho_completo_nao_aceita_homonimo():
+    # TD-040 adenda 5 (A7 da ronda G2): o nome simples casa com um homónimo noutro módulo; o caminho completo não.
+    so_homonimo = _prova("test outro::modulo::alvo_passa ... ok\ntest result: ok. 1 passed; 0 failed\n")
+    rc, msg = _veredito(so_homonimo, required_test='alvo_passa')
+    assert rc == 0, msg  # compatibilidade: o nome simples aceita qualquer caminho
+    rc, msg = _veredito(so_homonimo, required_test='output::tests::alvo_passa')
+    assert rc == 1 and "'output::tests::alvo_passa' has no passing result line" in msg, msg
+    certo = _prova("test output::tests::alvo_passa ... ok\ntest result: ok. 1 passed; 0 failed\n")
+    rc, msg = _veredito(certo, required_test='output::tests::alvo_passa')
+    assert rc == 0, msg
+    # sufixo de outro caminho mais comprido também não conta
+    mais_fundo = _prova("test x::output::tests::alvo_passa ... ok\ntest result: ok. 1 passed; 0 failed\n")
+    rc, msg = _veredito(mais_fundo, required_test='output::tests::alvo_passa')
+    assert rc == 1, msg
+    falhou = _prova("test output::tests::alvo_passa ... FAILED\ntest result: ok. 1 passed; 0 failed\n")
+    rc, msg = _veredito(falhou, required_test='output::tests::alvo_passa')
+    assert rc == 1 and "is reported FAILED" in msg, msg
+    print("✅ test_required_test_com_caminho_completo_nao_aceita_homonimo: PASS")
+
+
 TESTS = [
     test_extract_passed_count,
     test_evidence_git_hash,
@@ -729,6 +749,7 @@ TESTS = [
     test_r41_ronda4_exigencias_da_regiao_cada_uma_com_a_sua_assercao,
     test_required_test_com_dois_nomes_exige_os_dois,
     test_required_test_com_dois_nomes_um_failed_e_vermelho,
+    test_required_test_com_caminho_completo_nao_aceita_homonimo,
     test_td_id_duplicado_e_critical,
     test_td_id_distintos_nao_disparam_a_regra,
     test_gate_accepts_good_ledger,  # last — depends on real ledger state
