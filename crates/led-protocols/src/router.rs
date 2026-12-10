@@ -41,6 +41,7 @@ use std::net::{SocketAddr, UdpSocket};
 
 /// sACN (E1.31) backend — one per universe, owns its sequence counter.
 /// Uses `Mutex<u8>` for interior mutability so the type is `Sync`.
+#[expect(clippy::disallowed_types, reason = "TD-040: a primitiva SacnBackend guarda o seu socket")]
 pub struct SacnBackend {
     socket:   UdpSocket,
     universe: u16,
@@ -48,6 +49,7 @@ pub struct SacnBackend {
 }
 
 impl SacnBackend {
+    #[expect(clippy::disallowed_types, clippy::disallowed_methods, reason = "TD-040: a primitiva SacnBackend::new abre o socket")]
     pub fn new(dest: SocketAddr, universe: u16) -> std::io::Result<Self> {
         let socket = UdpSocket::bind("0.0.0.0:0")?;
         socket.connect(dest)?;
@@ -56,6 +58,7 @@ impl SacnBackend {
 }
 
 impl ProtocolBackend for SacnBackend {
+    #[expect(clippy::disallowed_methods, reason = "TD-040: o envio da primitiva SacnBackend")]
     fn send_universe(&self, universe_data: &UniverseData) -> Result<(), OutputError> {
         use crate::packet::{build_data_packet, DMX_SLOTS, PACKET_LEN};
 
@@ -84,6 +87,7 @@ impl ProtocolBackend for SacnBackend {
 /// the send path: the buffer is sized once at construction and reused for every fragment.
 /// (Mirrors [`crate::ddp::DdpDevice`], which was already alloc-free; the previous router
 /// backend regressed by rebuilding a `Vec<PixelColor>` + packet `Vec<u8>` per frame — C2.)
+#[expect(clippy::disallowed_types, reason = "TD-040: a primitiva DdpBackend guarda o seu socket")]
 pub struct DdpBackend {
     socket:       UdpSocket,
     pixel_offset: u32,
@@ -107,6 +111,7 @@ impl DdpBackend {
     }
 
     /// Backend with an explicit channels-per-pixel stride (e.g. 4 for RGBW, ADR-0011).
+    #[expect(clippy::disallowed_types, clippy::disallowed_methods, reason = "TD-040: a primitiva DdpBackend::with_channels abre o socket")]
     pub fn with_channels(
         dest: SocketAddr,
         pixel_offset: u32,
@@ -128,6 +133,7 @@ impl DdpBackend {
 }
 
 impl ProtocolBackend for DdpBackend {
+    #[expect(clippy::disallowed_methods, reason = "TD-040: o envio da primitiva DdpBackend")]
     fn send_universe(&self, universe_data: &UniverseData) -> Result<(), OutputError> {
         use crate::ddp::{build_ddp_packet_bytes, DDP_MAX_PAYLOAD};
 

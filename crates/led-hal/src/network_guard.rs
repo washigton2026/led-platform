@@ -126,15 +126,82 @@ impl NetworkGuard for PermissiveGuard {
 /// `read_dir` entry or `metadata` — is INDETERMINATE and returns `ProbeFailed` (blocks; the operator may
 /// assert with `--assume-no-wifi`). Entries of `/sys/class/net` that are not directories (e.g.
 /// `bonding_masters`) are not interfaces. Not covered: a radio that shows none of the four signals.
-pub struct WifiBlockGuard;
+///
+/// TD-040 (Q8 (i)): the guard has a SOURCE. Production builds it with [`WifiBlockGuard::real`] — the platform probe
+/// above. Tests inject the same pure rules over a fixture (`com_sysfs`, `com_comandos`) or the unsupported-platform
+/// answer (`nao_suportada`, P1); a structural test (`saida_autorizada`) fixes that no production source of the
+/// workspace calls them. The source is named in [`NetworkGuard::name`], so the journal says which one measured.
+pub struct WifiBlockGuard {
+    fonte: Fonte,
+}
+
+/// Uma linha de `networksetup -listallhardwareports` injetada (a lista de portas, ou o erro da corrida).
+type Portas = std::sync::Arc<dyn Fn() -> Result<String, NetworkPolicyError> + Send + Sync>;
+/// Um `ifconfig <iface>` injetado: `None` se não correu, `Some((exit ok, stdout))` caso contrário.
+type Ifconfig = std::sync::Arc<dyn Fn(&str) -> Option<(bool, String)> + Send + Sync>;
+
+/// De onde vem a medição. Só `Real` em produção (estrutural `nenhuma_fonte_injetada_em_producao`).
+enum Fonte {
+    /// A sonda da plataforma (`probe_wifi`).
+    Real,
+    /// A regra Linux sobre um diretório com o formato de `/sys/class/net`.
+    Sysfs(std::path::PathBuf),
+    /// A regra macOS com as duas corridas por parâmetro.
+    Comandos { portas: Portas, ifconfig: Ifconfig },
+    /// A resposta de uma plataforma sem sonda (D1).
+    NaoSuportada,
+}
+
+impl WifiBlockGuard {
+    /// A guarda de produção: a sonda da plataforma.
+    /// TD-040 adenda 4 (P-a, proveniência): `true` sse esta guarda mede com a sonda REAL do SO. Decide-se pela `Fonte`,
+    /// um campo privado que só os construtores deste módulo escrevem — nunca pelo nome (`name()`), que é só texto.
+    pub(crate) fn sonda_real(&self) -> bool {
+        match self.fonte {
+            Fonte::Real => true,
+            Fonte::Sysfs(_) | Fonte::Comandos { .. } | Fonte::NaoSuportada => false,
+        }
+    }
+
+    pub fn real() -> Self {
+        WifiBlockGuard { fonte: Fonte::Real }
+    }
+
+    /// Só testes: a regra Linux sobre `raiz` (um diretório com o formato de `/sys/class/net`).
+    pub fn com_sysfs(raiz: std::path::PathBuf) -> Self {
+        WifiBlockGuard { fonte: Fonte::Sysfs(raiz) }
+    }
+
+    /// Só testes: a regra macOS com a corrida do `networksetup` e as do `ifconfig` por parâmetro.
+    pub fn com_comandos(portas: Portas, ifconfig: Ifconfig) -> Self {
+        WifiBlockGuard { fonte: Fonte::Comandos { portas, ifconfig } }
+    }
+
+    /// Só testes (P1): a resposta de uma plataforma sem sonda. Nunca emite prova sem o override (Q4).
+    pub fn nao_suportada() -> Self {
+        WifiBlockGuard { fonte: Fonte::NaoSuportada }
+    }
+}
 
 impl NetworkGuard for WifiBlockGuard {
     fn check(&self) -> Result<(), NetworkPolicyError> {
-        probe_wifi()
+        match &self.fonte {
+            Fonte::Real => probe_wifi(),
+            Fonte::Sysfs(raiz) => probe_sysfs(raiz),
+            Fonte::Comandos { portas, ifconfig } => probe_macos_com(|| portas(), |i| ifconfig(i)),
+            Fonte::NaoSuportada => Err(NetworkPolicyError::ProbeUnavailable {
+                reason: "sonda injetada: plataforma nao suportada".to_string(),
+            }),
+        }
     }
 
     fn name(&self) -> &'static str {
-        "WifiBlockGuard (WiFi-forbidden enforcement)"
+        match &self.fonte {
+            Fonte::Real => "WifiBlockGuard (WiFi-forbidden enforcement)",
+            Fonte::Sysfs(_) => "WifiBlockGuard [sonda injetada: sysfs]",
+            Fonte::Comandos { .. } => "WifiBlockGuard [sonda injetada: comandos macOS]",
+            Fonte::NaoSuportada => "WifiBlockGuard [sonda injetada: nao suportada]",
+        }
     }
 }
 
@@ -164,7 +231,6 @@ fn probe_wifi() -> Result<(), NetworkPolicyError> {
 // ATIVA é `WifiActive`, que o override nunca desbloqueia (ADR-0005).
 
 /// O que a sonda conseguiu saber de UMA interface WiFi.
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EstadoWifi {
     /// Comprovadamente ativa.
@@ -176,7 +242,6 @@ enum EstadoWifi {
 }
 
 /// Junta os estados das interfaces num veredito: ativa vence indeterminada, que vence desligada.
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 fn veredito_wifi(
     sonda: &'static str,
     estados: Vec<(String, EstadoWifi, String)>,
@@ -246,7 +311,6 @@ fn ifconfig_da_corrida(corrida: std::io::Result<std::process::Output>) -> Option
 /// macOS: a regra inteira, com as duas sondas por PARÂMETRO (o padrão do `run_com`; TD-029 R8.5c).
 /// Para cada porta Wi-Fi, o estado do `ifconfig`: falhar, sair com erro ou não trazer `status:` é
 /// INDETERMINADO — nunca «inactive», e nunca filtrado (H13/H14b da ronda 14).
-#[cfg(any(test, target_os = "macos"))]
 fn probe_macos_com(
     listar_portas: impl FnOnce() -> Result<String, NetworkPolicyError>,
     ifconfig: impl Fn(&str) -> Option<(bool, String)>,
@@ -270,7 +334,6 @@ fn probe_macos_com(
 /// Device: en0
 /// Ethernet Address: xx:xx:xx:xx:xx:xx
 /// ```
-#[cfg(any(test, target_os = "macos"))]
 fn parse_macos_wifi_interfaces(output: &str) -> Vec<String> {
     let mut ifaces = Vec::new();
     let mut in_wifi_block = false;
@@ -294,7 +357,6 @@ fn parse_macos_wifi_interfaces(output: &str) -> Vec<String> {
 
 /// macOS: o estado de uma interface a partir do resultado do `ifconfig <iface>`.
 /// `None` = o `ifconfig` não correu; `Some((ok, stdout))` caso contrário.
-#[cfg(any(test, target_os = "macos"))]
 fn estado_ifconfig(saida: Option<(bool, &str)>) -> (EstadoWifi, String) {
     let Some((ok, texto)) = saida else {
         return (EstadoWifi::Indeterminada, "ifconfig nao correu".into());
@@ -313,11 +375,9 @@ fn estado_ifconfig(saida: Option<(bool, &str)>) -> (EstadoWifi, String) {
 }
 
 /// Linux: os estados de `operstate` RECONHECIDOS como desligado. Só `up` é ativo.
-#[cfg(any(test, target_os = "linux"))]
 const OPERSTATE_DESLIGADO: [&str; 3] = ["down", "lowerlayerdown", "notpresent"];
 
 /// Linux: o estado de uma interface WiFi a partir do `operstate` lido (`None` = ilegível).
-#[cfg(any(test, target_os = "linux"))]
 fn estado_operstate(lido: Option<&str>) -> (EstadoWifi, String) {
     match lido.map(str::trim) {
         None => (EstadoWifi::Indeterminada, "operstate ilegivel".into()),
@@ -330,7 +390,6 @@ fn estado_operstate(lido: Option<&str>) -> (EstadoWifi, String) {
 /// Linux: a interface é WiFi? Basta UM sinal: `wireless/`, `phy80211/`, `DEVTYPE=wlan` no
 /// `uevent`, ou nome começado por `wl` (wlan*, wlp*, wlx*). Um `uevent` ilegível numa interface sem
 /// nenhum outro sinal é DÚVIDA — devolvida como `None`, e quem chama trata-a como indeterminada.
-#[cfg(any(test, target_os = "linux"))]
 fn e_wifi_linux(nome: &str, tem_wireless: bool, tem_phy80211: bool, uevent: Option<&str>) -> Option<bool> {
     if tem_wireless || tem_phy80211 || nome.starts_with("wl") {
         return Some(true);
@@ -339,7 +398,6 @@ fn e_wifi_linux(nome: &str, tem_wireless: bool, tem_phy80211: bool, uevent: Opti
 }
 
 /// Linux: o que se leu de UMA entrada de `/sys/class/net`.
-#[cfg(any(test, target_os = "linux"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum EntradaSysfs {
     /// Não é diretório (ex.: `bonding_masters`, um ficheiro do módulo bonding): não é interface.
@@ -352,7 +410,6 @@ enum EntradaSysfs {
 
 /// Linux: lê uma entrada. Só DIRETÓRIOS (seguindo o symlink — em /sys/class/net cada interface é um
 /// symlink para o diretório do dispositivo) contam como interface (R8.5c, `bonding_masters`).
-#[cfg(any(test, target_os = "linux"))]
 fn ler_entrada(p: &std::path::Path, nome: String) -> EntradaSysfs {
     use std::fs;
     match fs::metadata(p) {
@@ -370,7 +427,6 @@ fn ler_entrada(p: &std::path::Path, nome: String) -> EntradaSysfs {
 
 /// Linux: a regra sobre as entradas já lidas — as leituras chegam por PARÂMETRO, por isso uma entrada
 /// de `read_dir` ilegível é testável sem injeção no binário (H11 da ronda 14).
-#[cfg(any(test, target_os = "linux"))]
 fn classificar_entradas(
     sonda: &'static str,
     entradas: impl Iterator<Item = std::io::Result<EntradaSysfs>>,
@@ -399,7 +455,6 @@ fn classificar_entradas(
 
 /// Linux: a regra inteira sobre um diretório com o formato de `/sys/class/net`. O `probe_linux` passa a
 /// raiz real; os testes passam um diretório temporário.
-#[cfg(any(test, target_os = "linux"))]
 fn probe_sysfs(raiz: &std::path::Path) -> Result<(), NetworkPolicyError> {
     const SONDA: &str = "sysfs /sys/class/net";
 
@@ -415,7 +470,6 @@ fn probe_sysfs(raiz: &std::path::Path) -> Result<(), NetworkPolicyError> {
 
 /// Linux: cada entrada do `read_dir` → `EntradaSysfs`, pela ordem. Um `Err` do `read_dir` continua `Err` na MESMA
 /// posição — nunca desaparece nem vira outra coisa (H11; B1/B2 do falsificador R8.5c).
-#[cfg(any(test, target_os = "linux"))]
 fn mapear_entradas<E>(
     entradas: impl Iterator<Item = std::io::Result<E>>,
     ler: impl Fn(E) -> EntradaSysfs,
@@ -424,7 +478,6 @@ fn mapear_entradas<E>(
 }
 
 /// Linux: uma entrada real do `read_dir` — o caminho (o symlink, que `ler_entrada` segue) e o nome.
-#[cfg(any(test, target_os = "linux"))]
 fn ler_dir_entry(e: std::fs::DirEntry) -> EntradaSysfs {
     ler_entrada(&e.path(), e.file_name().to_string_lossy().to_string())
 }
@@ -684,7 +737,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "macos")]
     fn wifi_block_guard_does_not_panic_on_macos() {
-        let g = WifiBlockGuard;
+        let g = WifiBlockGuard::real();
         let result = g.check();
         // We don't assert Ok/Err because the CI host may or may not have Wi-Fi.
         // We assert it returns a typed result without panicking.
@@ -754,7 +807,7 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
     #[test]
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     fn wifi_block_guard_probe_unavailable_on_unsupported_platform() {
-        let g = WifiBlockGuard;
+        let g = WifiBlockGuard::real();
         let result = g.check();
         assert!(
             matches!(result, Err(NetworkPolicyError::ProbeUnavailable { .. })),
@@ -1098,12 +1151,12 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         let f = producao();
         let cfg_mac = Some("target_os = \"macos\"");
         let cfg_linux = Some("target_os = \"linux\"");
-        let cfg_teste_mac = Some("any (test , target_os = \"macos\")");
         let cfg_teste_linux = Some("any (test , target_os = \"linux\")");
         for (nome, cfg) in [("probe_wifi", None), ("probe_macos", cfg_mac), ("probe_linux", cfg_linux),
-            ("networksetup_real", cfg_mac), ("ifconfig_real", cfg_mac), ("probe_macos_com", cfg_teste_mac),
-            ("probe_sysfs", cfg_teste_linux), ("mapear_entradas", cfg_teste_linux), ("ler_dir_entry", cfg_teste_linux),
-            ("ler_entrada", cfg_teste_linux), ("RAIZ_SYSFS", cfg_teste_linux)] {
+            ("networksetup_real", cfg_mac), ("ifconfig_real", cfg_mac),
+            // TD-040 (Q8): as regras puras compilam em todos os SO — são a sonda injetável (`com_sysfs`, `com_comandos`)
+            ("probe_macos_com", None), ("probe_sysfs", None), ("mapear_entradas", None), ("ler_dir_entry", None),
+            ("ler_entrada", None), ("RAIZ_SYSFS", cfg_teste_linux)] {
             assert!(VIGIADOS.contains(&nome));
             unico(&f, nome, cfg);
         }
@@ -1368,7 +1421,7 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         }
     }
 
-    /// A API pública do led-hal neste ficheiro continua a ser exatamente a de 8b99cef (4 itens) — pelo AST: qualquer
+    /// A API pública do led-hal neste ficheiro: a de 8b99cef (4 itens) + os 4 construtores da fonte (TD-040) — pelo AST: qualquer
     /// `pub` (incluindo `pub(crate)` e `pub` dentro de `impl`) fora de `#[cfg(test)]` conta.
     #[test]
     fn r85c_api_publica_inalterada() {
@@ -1401,7 +1454,11 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         let mut v = V(vec![]);
         v.visit_file(&producao());
         v.0.sort();
-        assert_eq!(v.0, ["NetworkGuard", "NetworkPolicyError", "PermissiveGuard", "WifiBlockGuard"]);
+        // TD-040 (Q8, P1): + os construtores da fonte da guarda; a prova vive em `saida_autorizada.rs`.
+        // TD-040 adenda 4 (P-a): + `sonda_real`, `pub(crate)` — o predicado interno da proveniência da prova (só o crate o
+        // vê; o `saida_autorizada.rs` é módulo irmão e precisa dele).
+        assert_eq!(v.0, ["NetworkGuard", "NetworkPolicyError", "PermissiveGuard", "WifiBlockGuard", "impl fn com_comandos",
+            "impl fn com_sysfs", "impl fn nao_suportada", "impl fn real", "impl fn sonda_real"]);
     }
 
     // ── R8.5c, correção por classe: os ADAPTADORES do macOS, com saídas REAIS capturadas (A1/A2/A4/A5) ───────────
@@ -1650,8 +1707,7 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         assert_eq!(mapeadas[3].as_ref().map_err(|e| e.to_string()).err().as_deref(), Some("EIO2"));
         // e o probe_sysfs de produção é EXATAMENTE este (AST, o item inteiro): o read_dir real vai direto ao mapeamento,
         // sem nenhum `let` que o filtre antes (V-B1d/V-B2d do verifier R8.5c)
-        item_exato("probe_sysfs", Some("any (test , target_os = \"linux\")"), r#"
-            #[cfg(any(test, target_os = "linux"))]
+        item_exato("probe_sysfs", None, r#"
             fn probe_sysfs(raiz: &std::path::Path) -> Result<(), NetworkPolicyError> {
                 const SONDA: &str = "sysfs /sys/class/net";
 
@@ -1664,13 +1720,11 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
                 })?;
                 classificar_entradas(SONDA, mapear_entradas(entradas, ler_dir_entry))
             }"#);
-        item_exato("ler_dir_entry", Some("any (test , target_os = \"linux\")"), r#"
-            #[cfg(any(test, target_os = "linux"))]
+        item_exato("ler_dir_entry", None, r#"
             fn ler_dir_entry(e: std::fs::DirEntry) -> EntradaSysfs {
                 ler_entrada(&e.path(), e.file_name().to_string_lossy().to_string())
             }"#);
-        item_exato("mapear_entradas", Some("any (test , target_os = \"linux\")"), r#"
-            #[cfg(any(test, target_os = "linux"))]
+        item_exato("mapear_entradas", None, r#"
             fn mapear_entradas<E>(
                 entradas: impl Iterator<Item = std::io::Result<E>>,
                 ler: impl Fn(E) -> EntradaSysfs,

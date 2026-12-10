@@ -2,6 +2,8 @@
 //! Proves: persistent tasks deliver frames, per-universe sequence numbers increment
 //! independently, and multiple universes send concurrently.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use std::time::Duration;
 
 use led_core::UniverseData;

@@ -1,0 +1,61 @@
+# TD-040 adenda 5 (P-b) — censo dos testes do TD-040 que TÊM de estar compilados e listados (secção E do
+# td040_clippy_canarios.sh). Formato: <pacote> <alvo> <nome completo do libtest>; alvo = lib | test:<nome>.
+# Porquê: a ronda G2 sobre a8b05c3 achou A6a — um atributo no código de produção tirava 7 testes da compilação com a
+# suite verde. Um teste não deteta a sua própria ausência; o `--list` do libtest sim. Os testes só-unix estão aqui
+# porque o script corre em Linux. Acrescentar testes novos ao TD-040 aqui; retirar um nome é editar um gate (classe b).
+led-daemon-bin lib output::tests::a_configuracao_escolhe_caminhos_realmente_diferentes
+led-daemon-bin lib output::tests::a_faixa_de_universos_e_por_protocolo_e_as_fronteiras_recusam
+led-daemon-bin lib output::tests::a_recusa_por_proveniencia_tem_a_forma_exata
+led-daemon-bin lib output::tests::a_reparticao_enche_cada_no_e_deixa_o_resto_no_ultimo
+led-daemon-bin lib output::tests::a_saida_recusa_alvos_de_rede_que_a_prova_nao_cobre
+led-daemon-bin lib output::tests::a_saida_so_abre_os_alvos_que_a_prova_cobre
+led-daemon-bin lib output::tests::acrescentar_um_no_no_fim_nao_mexe_nas_fatias_anteriores
+led-daemon-bin lib output::tests::aliases_de_protocolo
+led-daemon-bin lib output::tests::as_primitivas_de_saida_so_abrem_no_output_manager_open_depois_da_cobertura
+led-daemon-bin lib output::tests::cada_alvo_leva_o_universo_que_foi_declarado
+led-daemon-bin lib output::tests::cinco_enderecos_produzem_cinco_alvos_com_offsets_derivados
+led-daemon-bin lib output::tests::cinco_nos_recebem_cada_um_a_sua_fatia_e_nao_todos_a_mesma
+led-daemon-bin lib output::tests::com_um_alvo_a_fatia_e_o_show_inteiro_e_o_offset_e_zero
+led-daemon-bin lib output::tests::contadores_acumulam_por_frame
+led-daemon-bin lib output::tests::erro_de_envio_e_contado_e_devolvido
+led-daemon-bin lib output::tests::ipv6_entre_colchetes_e_aceite_com_universo
+led-daemon-bin lib output::tests::o_mesmo_endereco_duas_vezes_e_recusado
+led-daemon-bin lib output::tests::o_universo_e_obrigatorio_onde_conta_e_proibido_onde_nao_conta
+led-daemon-bin lib output::tests::os_7_testes_movidos_estao_declarados_e_compilados
+led-daemon-bin lib output::tests::os_lints_de_saida_so_cedem_nos_pontos_autorizados
+led-daemon-bin lib output::tests::os_tres_protocolos_poem_bytes_no_fio
+led-daemon-bin lib output::tests::parse_de_configuracao
+led-daemon-bin lib output::tests::primeiro_nao_coberto_por_tabela_com_alvos_de_rede
+led-daemon-bin lib output::tests::resolve_recusa_o_que_esta_errado
+led-daemon-bin lib output::tests::so_o_sonda_de_rede_usa_test_net_1
+led-daemon-bin lib output::tests::test_net_2_e_3_so_em_testes_e_no_conjunto_declarado
+led-daemon-bin lib output::tests::um_no_em_falha_nao_derruba_os_outros_e_a_perda_e_atribuida
+led-daemon-bin lib output::tests::um_no_sem_pixeis_e_recusado_em_vez_de_aberto_em_silencio
+led-daemon-bin lib output::tests::um_show_maior_que_a_soma_dos_nos_e_recusado
+led-daemon-bin lib testes_sonda_de_rede::arranque_com_override_regista_o_evento
+led-daemon-bin lib testes_sonda_de_rede::cada_load_decide_com_o_resultado_da_sua_propria_sonda
+led-daemon-bin lib testes_sonda_de_rede::dois_loads_ipc_com_override_deixam_dois_eventos_no_journal
+led-daemon-bin lib testes_sonda_de_rede::flag_com_sonda_ok_deixa_o_aviso_sem_efeito_no_journal_nos_dois_caminhos
+led-daemon-bin lib testes_sonda_de_rede::o_efeito_no_cli_e_no_ipc_segue_a_tabela_com_textos_e_nomes_reais
+led-daemon-bin lib testes_sonda_de_rede::o_load_ipc_escreve_todas_as_notices_do_pre_voo_no_formato_exato
+led-daemon-bin lib testes_sonda_de_rede::o_rig_de_5_alvos_pelo_cli_e_pelo_ipc
+led-daemon-bin test:prova_injetada_recusada um_artefacto_de_producao_recusa_a_prova_de_sonda_injetada
+led-daemon-bin test:sonda_de_rede a_flag_nao_vem_do_ambiente
+led-daemon-bin test:sonda_de_rede arranque_sem_override_com_sonda_falhada_nao_toca
+led-daemon-bin test:sonda_de_rede modo_cli_sem_override_com_sonda_falhada_nao_arma
+led-daemon-bin test:sonda_de_rede modo_cli_wifi_ativo_com_flag_nao_arma
+led-daemon-bin test:sonda_de_rede o_binario_avisa_em_stderr_so_com_a_flag
+led-daemon-bin test:sonda_de_rede o_binario_com_saida_consulta_a_guarda_real_nos_dois_modos
+led-daemon-bin test:sonda_de_rede sem_override_o_load_ipc_e_recusado_e_a_razao_fica_no_journal
+led-daemon-bin test:sonda_de_rede wifi_ativo_com_flag_bloqueia_no_arranque_e_no_ipc
+led-hal lib saida_autorizada::tests::a_prova_so_nasce_neste_modulo_sem_derives_nem_campos_publicos
+led-hal lib saida_autorizada::tests::a_proveniencia_vem_da_fonte_e_nao_do_nome
+led-hal lib saida_autorizada::tests::as_fontes_injetadas_dizem_o_nome_e_a_real_nao_muda
+led-hal lib saida_autorizada::tests::autorizar_por_tabela_de_fontes_e_override
+led-hal lib saida_autorizada::tests::cobre_e_por_endereco_e_porta
+led-hal lib saida_autorizada::tests::nenhum_caminho_de_build_liga_cfg_test
+led-hal lib saida_autorizada::tests::nenhuma_fonte_injetada_em_producao
+led-hal lib saida_autorizada::tests::o_token_do_override_so_nasce_do_argumento_exato
+led-hal lib saida_autorizada::tests::o_token_do_override_so_nasce_no_parser_da_cli
+led-hal lib saida_autorizada::tests::os_pontos_de_decisao_da_proveniencia_tem_a_forma_exata
+led-hal lib saida_autorizada::tests::so_loopback_por_tabela

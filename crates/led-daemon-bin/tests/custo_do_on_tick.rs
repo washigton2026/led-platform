@@ -24,6 +24,8 @@
 //! O `thread_local` é de inicialização **`const`** de propósito: um `lazy` alocaria dentro do
 //! próprio alocador e entraria em recursão.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use led_core::PixelColor;
 use led_daemon::State;
 use led_daemon_bin::{profile_by_name, Stage, StageTick};
@@ -144,7 +146,9 @@ fn medir() -> Medida {
     };
 
     let profile = profile_by_name("esp32-poe-wled-ddp").expect("preset do catálogo");
-    let mut stage = Stage::open(&path, &[alvo], &profile).expect("abrir palco");
+    let prep = Stage::preparar(&path, &[alvo], &profile).expect("preparar palco");
+    let prova = led_hal::SaidaAutorizada::so_loopback(&prep.config().enderecos()).expect("alvo em loopback");
+    let mut stage = prep.abrir(&prova).expect("abrir palco");
 
     let mut pos = 0u64;
     let mut agora = 0u64;

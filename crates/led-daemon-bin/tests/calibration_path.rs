@@ -13,6 +13,8 @@
 //! protocolos. Um teste que só verificasse que o `OutputManager` guarda a calibração provaria
 //! que o campo foi copiado — não que ele chega ao fio.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use led_core::{ColorFormat, LogicalFrame, PixelColor, RgbOrder};
 use led_daemon_bin::{profile_by_name, OutputConfig, OutputManager};
 use led_hardware_profile::{Calibration as ProfileCalibration, HardwareProfile, Transport};
@@ -55,7 +57,7 @@ fn payload(perfil: &HardwareProfile, px: usize, cor: PixelColor, offset: usize) 
     let sock = socket();
     let addr = sock.local_addr().unwrap();
     let cfg = OutputConfig::resolve(perfil, &spec_de(perfil, addr), px).expect("resolver");
-    let om = OutputManager::open(cfg).expect("abrir saída");
+    let om = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.expect("abrir saída");
     om.send(&LogicalFrame::new(vec![cor; px], 0)).expect("enviar");
     let mut buf = [0u8; 4096];
     let n = sock.recv(&mut buf).expect("um datagrama");
@@ -182,7 +184,7 @@ fn a_fragmentacao_e_o_mtu_sobrevivem_a_calibracao() {
             let addr = sock.local_addr().unwrap();
             let cfg = OutputConfig::resolve(&p, &spec_de(&p, addr), px).unwrap();
             let previsto = cfg.datagrams_per_frame();
-            let om = OutputManager::open(cfg).unwrap();
+            let om = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.unwrap();
             om.send(&LogicalFrame::new(vec![PixelColor { r: 128, g: 64, b: 32 }; px], 0))
                 .unwrap();
 

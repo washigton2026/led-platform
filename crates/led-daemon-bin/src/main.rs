@@ -1,6 +1,9 @@
 //! Ponto de entrada do daemon. Só CLI e cablagem — a lógica está na biblioteca, para que o
 //! laço seja testável sem processo, sem relógio e sem sinais.
 
+// TD-040 (accept v4): sem ponto autorizado neste binário — nenhum socket.
+#![forbid(clippy::disallowed_types, clippy::disallowed_methods)]
+
 #[cfg(unix)]
 use led_daemon::{ShowId, ShowRuntime};
 #[cfg(unix)]
@@ -312,7 +315,7 @@ mod tests {
         // Nenhuma outra flag o liga (falsificador ronda 2, MH1: `--assume-integrity` ligava-o).
         let todas = [
             "--assume-integrity", "--no-autoplay", "--keep-running", "--tick-ms", "20", "--max-ticks", "1",
-            "--log", "/tmp/x.jsonl", "--output", "192.0.2.10", "--profile", "esp32-poe-wled-ddp",
+            "--log", "/tmp/x.jsonl", "--output", "127.0.0.1", "--profile", "esp32-poe-wled-ddp",
             "--socket", "/tmp/x.sock",
         ];
         let mut v = vec!["s.lumyx"];
@@ -320,7 +323,7 @@ mod tests {
         let a = args(&v).unwrap();
         assert!(a.cfg.assume_no_wifi.is_none(), "só --assume-no-wifi liga o override");
         // Nem a AUSÊNCIA de show (o modo do ledctl: só --socket) o liga (MF8).
-        for v in [vec!["--socket", "/tmp/x.sock"], vec!["--socket", "/tmp/x.sock", "--output", "192.0.2.10", "--profile", "esp32-poe-wled-ddp"]] {
+        for v in [vec!["--socket", "/tmp/x.sock"], vec!["--socket", "/tmp/x.sock", "--output", "127.0.0.1", "--profile", "esp32-poe-wled-ddp"]] {
             let a = args(&v).unwrap();
             assert!(a.show.is_none(), "premissa: sem show");
             assert!(a.cfg.assume_no_wifi.is_none(), "sem show e sem a flag não há override: {v:?}");

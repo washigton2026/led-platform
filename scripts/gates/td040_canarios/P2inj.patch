@@ -1,0 +1,16 @@
+diff --git a/crates/led-daemon-bin/src/bin/lumyx-hwcheck.rs b/crates/led-daemon-bin/src/bin/lumyx-hwcheck.rs
+index 2ee1084..3251075 100644
+--- a/crates/led-daemon-bin/src/bin/lumyx-hwcheck.rs
++++ b/crates/led-daemon-bin/src/bin/lumyx-hwcheck.rs
+@@ -316,7 +316,7 @@ fn abrir_com_prova(cfg: OutputConfig) -> Result<OutputManager, String> {
+     let prova = match led_hal::SaidaAutorizada::so_loopback(&alvos) {
+         Some(p) => p,
+         None => {
+-            let (medido, prova) = led_hal::WifiBlockGuard::real().autorizar(&alvos).em_partes();
++            let (medido, prova) = vec![led_hal::WifiBlockGuard::com_comandos(std::sync::Arc::new(|| Ok(String::new())), std::sync::Arc::new(|_: &str| None))].remove(0).autorizar(&alvos).em_partes();
+             prova.ok_or_else(|| format!("sem prova de rede ({medido:?}) — o hwcheck nao mede sobre WiFi ate ao TD-041"))?
+         }
+     };
+diff --git a/crates/led-daemon-bin/src/sentinela.rs b/crates/led-daemon-bin/src/sentinela.rs
+new file mode 100644
+index 0000000..e69de29

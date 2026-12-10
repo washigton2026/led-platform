@@ -55,29 +55,42 @@ jobs:
       - name: Test
         # `bash {0}` (sem -e): o padrao do GitHub e `bash -eo pipefail`, que mata o step no
         # pipeline que falha — antes do diagnostico rodar. Mesma classe do KB-013 deste repo.
+        # A saída vai para $RUNNER_TEMP, fora da árvore: um ficheiro solto no checkout reprova a guarda de árvore limpa
+        # do passo «canários do TD-040» (run 47645905282; accept v4, adenda 3).
         shell: bash {0}
         run: |
-          cargo test --workspace --locked --no-fail-fast 2>&1 | tee test-output.txt
+          OUT="$RUNNER_TEMP/test-output.txt"
+          cargo test --workspace --locked --no-fail-fast 2>&1 | tee "$OUT"
           code=${PIPESTATUS[0]}
           if [ "$code" -ne 0 ]; then
             # A CI que falha sem dizer QUAL teste falhou é uma CI ruim. Emitimos anotações
             # com file/line (extraídas do local do panic) porque essas aparecem mesmo para
             # quem não está autenticado — logs e job summary exigem login.
             echo "::group::falhas"
-            grep -aE '^test .* FAILED|panicked at|^\s+left:|^\s+right:' test-output.txt | head -40
+            grep -aE '^test .* FAILED|panicked at|^\s+left:|^\s+right:' "$OUT" | head -40
             echo "::endgroup::"
-            grep -aoE 'panicked at [^:]+:[0-9]+:[0-9]+' test-output.txt | sort -u | head -10 | \
+            grep -aoE 'panicked at [^:]+:[0-9]+:[0-9]+' "$OUT" | sort -u | head -10 | \
               while IFS= read -r loc; do
                 f=$(echo "$loc" | sed -E 's/panicked at ([^:]+):([0-9]+):.*/\1/')
                 l=$(echo "$loc" | sed -E 's/panicked at ([^:]+):([0-9]+):.*/\2/')
                 printf '::error file=%s,line=%s::teste falhou aqui (${{ matrix.os }})\n' "$f" "$l"
               done
-            grep -aE '^test .* FAILED' test-output.txt | head -10 | \
+            grep -aE '^test .* FAILED' "$OUT" | head -10 | \
               while IFS= read -r t; do printf '::error::%s\n' "$t"; done
           fi
           exit $code
       - name: Clippy (-D warnings)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy — canários do TD-040 (o lint sabe reprovar)
+        # Controlo negativo DENTRO do job (decisão do proprietário, 2026-12-06; accept v4, adenda 2; molde dos
+        # canários do seqlock e do td030_loom_gate.sh). A fronteira do TD-040 fecha pelos lints dos clippy.toml, e o
+        # clippy muda com o `stable`: no 1.100.1 um `use std::net::{…}` deixou de disparar o lint. O script aplica as
+        # 7 formas do falsificador (P2…P2f) e as 2 sentinelas da N-cobertura ao HEAD, corre o MESMO clippy e exige que
+        # cada uma reprove numa linha do patch (e que cada entrada do clippy.toml seja nomeada); repõe a árvore.
+        # Só em Linux: a regressão é de versão do clippy, não de SO; o macOS e o Windows correm o clippy normal.
+        if: runner.os == 'Linux'
+        shell: bash
+        run: scripts/gates/td040_clippy_canarios.sh
 
   # ── Bloqueante: o contrato TypeScript tem de COMPILAR ────────────────────────
   #
@@ -173,7 +186,7 @@ jobs:
     name: gate suite (audit_gate + hook)
     runs-on: ubuntu-24.04
     env:
-      N_GATE: 36
+      N_GATE: 39
       N_HOOK: 4
     steps:
       - uses: actions/checkout@v7

@@ -25,6 +25,10 @@ Enforces the closure schema for Technical Debt entries:
      a STRUCTURED RESULT LINE that passed — `test [path::]<name> ... ok` or `<name>: N passed;
      0 failed` (N>0) — no FAILED for it, and an `N passed; 0 failed` summary with N>0. Nothing
      outside the region counts (negative controls, prose, quotes live there by construction).
+     `required_test` may name SEVERAL tests, separated by commas (TD-040 adenda 4): EACH one must
+     pass inside the region, by the same rule.
+     A name with `::` is the FULL libtest path (`output::tests::name`) and must match exactly; a bare
+     name matches the leaf under any path (TD-040 adenda 5: a bare name accepts a homonym elsewhere).
      A closed TD WITHOUT required_test keeps the older, weaker rule: any `N passed; 0 failed`
      line anywhere in the evidence (N>0) — there is no named test to prove.
   7. A td_id that appears in more than one entry is Critical, whatever the status of each
@@ -203,10 +207,17 @@ def regiao_de_prova(content: str) -> tuple[str | None, str]:
     return '\n'.join(linhas[ini[0] + 1:fim[0]]) + '\n', ''
 
 
+def _prefixo_caminho(name: str) -> str:
+    """Um nome com `::` é o caminho COMPLETO que o libtest imprime (`output::tests::x`): casa exato, sem prefixo. Um nome
+    simples aceita qualquer caminho antes dele (compatibilidade). TD-040 adenda 5: a ronda G2 mostrou (A7) que o nome
+    simples aceita um teste homónimo noutro módulo."""
+    return '' if '::' in name else r'(?:\S+::)?'
+
+
 def required_test_failed(content: str, name: str) -> bool:
     """True iff the text reports `name` as FAILED (libtest) or with failures (harness)."""
     n = re.escape(name)
-    if re.search(rf'^.*\btest[ \t]+(?:\S+::)?{n}[ \t]+\.\.\.[ \t]+FAILED', content, re.MULTILINE):
+    if re.search(rf'^.*\btest[ \t]+{_prefixo_caminho(name)}{n}[ \t]+\.\.\.[ \t]+FAILED', content, re.MULTILINE):
         return True
     return bool(re.search(rf'^.*\b{n}:[ \t]*[0-9]+[ \t]+passed;[ \t]*[1-9][0-9]*[ \t]+failed', content, re.MULTILINE))
 
@@ -218,7 +229,7 @@ def required_test_passed(content: str, name: str) -> bool:
     ignored."""
     content = _sem_comentarios_html(content)
     n = re.escape(name)
-    libtest = re.compile(rf'^{_PREFIXO_RESULTADO}test[ \t]+(?:\S+::)?{n}[ \t]+\.\.\.[ \t]+ok[ \t]*\r?$',
+    libtest = re.compile(rf'^{_PREFIXO_RESULTADO}test[ \t]+{_prefixo_caminho(name)}{n}[ \t]+\.\.\.[ \t]+ok[ \t]*\r?$',
                          re.MULTILINE)
     # Estrito: a linha ACABA em `0 failed` — `; 1 crashed`, `; 2 panicked`, `0 failedX` não contam.
     harness = re.compile(rf'^{_PREFIXO_RESULTADO}{n}:[ \t]*([0-9]+)[ \t]+passed;[ \t]*0[ \t]+failed[ \t]*\r?$',
@@ -344,16 +355,19 @@ class Gate:
                 self.report(CRITICAL, td_id,
                     "the proof region has no 'N passed; 0 failed' summary with N>0.")
                 return
-            if required_test_failed(prova, required_test):
-                self.report(CRITICAL, td_id,
-                    f"required_test '{required_test}' is reported FAILED inside the proof region.")
-                return
-            if not required_test_passed(prova, required_test):
-                self.report(CRITICAL, td_id,
-                    f"required_test '{required_test}' has no passing result line in the proof region "
-                    f"(`test [path::]{required_test} ... ok` or `{required_test}: N passed; 0 failed`, "
-                    f"no prefix except the CI log one).")
-                return
+            # TD-040 adenda 4: vários nomes, separados por vírgulas — CADA um tem de passar na região.
+            nomes = [n.strip() for n in required_test.split(',') if n.strip()]
+            for nome in nomes:
+                if required_test_failed(prova, nome):
+                    self.report(CRITICAL, td_id,
+                        f"required_test '{nome}' is reported FAILED inside the proof region.")
+                    return
+                if not required_test_passed(prova, nome):
+                    self.report(CRITICAL, td_id,
+                        f"required_test '{nome}' has no passing result line in the proof region "
+                        f"(`test [path::]{nome} ... ok` or `{nome}: N passed; 0 failed`, "
+                        f"no prefix except the CI log one).")
+                    return
 
         # ── stale evidence check, by CONTENT (TD-028) and without git (TD-026) ─
         source_files = td.get('source_files', '').strip()

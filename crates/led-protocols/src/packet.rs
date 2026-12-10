@@ -3,6 +3,9 @@
 //! Layout (fixed 512-slot packet = 638 bytes): Root (38) + Framing (77) + DMP (523).
 //! See ANSI E1.31-2018. Offsets are spelled out so the wire format is auditable.
 
+// TD-040 (accept v4): sem ponto autorizado neste módulo — nenhum socket.
+#![cfg_attr(not(test), forbid(clippy::disallowed_types, clippy::disallowed_methods))]
+
 /// ACN packet identifier: "ASC-E1.17" + 3 nulls.
 pub const ACN_PID: [u8; 12] = [0x41, 0x53, 0x43, 0x2d, 0x45, 0x31, 0x2e, 0x31, 0x37, 0x00, 0x00, 0x00];
 

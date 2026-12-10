@@ -15,6 +15,9 @@
 //! **Reprova com código 2.** Não produz zeros, não produz médias de zero amostras, e nenhuma
 //! linha do relatório diz `PASS`. Ver [`led_daemon_bin::hwcheck`].
 
+// TD-040 (accept v4): os sockets só abrem nos pontos autorizados; o gate conta cada `expect`.
+#![deny(clippy::disallowed_types, clippy::disallowed_methods)]
+
 use led_core::{LogicalFrame, PixelColor};
 use led_daemon_bin::hwcheck::{Amostras, Relatorio, Saida, Veredito};
 use led_daemon_bin::{profile_by_name, OutputConfig, OutputManager};
@@ -169,6 +172,7 @@ fn nome_estatico(proto: &str) -> &'static str {
 }
 
 /// Mede latência de ida-e-volta por ArtPoll. Devolve as amostras e, se falhar, o porquê.
+#[expect(clippy::disallowed_types, clippy::disallowed_methods, reason = "TD-040: ArtPoll RTT, fora do âmbito (accept-v2 §3.3)")]
 fn medir_artpoll(alvo: Ipv4Addr, n: u32) -> (Amostras, String) {
     let sock = match UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) {
         Ok(s) => s,
@@ -224,6 +228,7 @@ fn medir_artpoll(alvo: Ipv4Addr, n: u32) -> (Amostras, String) {
 /// Por isso lemos por `Content-Length`: um timeout com a resposta **já completa** é fim de
 /// resposta, não falha. Um timeout com a resposta **incompleta** continua a ser falha — essa
 /// distinção é o ponto todo, senão voltávamos a não saber se o nó respondeu.
+#[expect(clippy::disallowed_types, clippy::disallowed_methods, reason = "TD-040: HTTP de monitorização ao /json/info (accept-v2 §3.3); o lumyx-hwcheck está no TD-041")]
 fn ler_json_info(alvo: Ipv4Addr) -> Result<String, String> {
     let mut s = TcpStream::connect_timeout(
         &SocketAddr::from((alvo, 80)),
@@ -303,6 +308,21 @@ fn resumo_info(json: &str) -> String {
     format!("ver {} · arch {} · freeheap {} · uptime {} s", g("ver"), g("arch"), g("freeheap"), g("uptime"))
 }
 
+/// **TD-040 / TD-041, opção (a) do proprietário (P3):** a saída do hwcheck também exige a prova de rede. Alvos todos
+/// em loopback → `so_loopback`; senão, a guarda REAL. Sobre WiFi ativo (ou sonda falhada) o hwcheck RECUSA medir até o
+/// TD-041 trazer a flag explícita de medição (origem `Medicao`).
+fn abrir_com_prova(cfg: OutputConfig) -> Result<OutputManager, String> {
+    let alvos = cfg.enderecos();
+    let prova = match led_hal::SaidaAutorizada::so_loopback(&alvos) {
+        Some(p) => p,
+        None => {
+            let (medido, prova) = led_hal::WifiBlockGuard::real().autorizar(&alvos).em_partes();
+            prova.ok_or_else(|| format!("sem prova de rede ({medido:?}) — o hwcheck nao mede sobre WiFi ate ao TD-041"))?
+        }
+    };
+    OutputManager::open(cfg, &prova).map_err(|e| e.to_string())
+}
+
 /// Envia frames reais e confirma **no próprio controlador** que foram aceites.
 fn medir_aceitacao(
     perfil: &led_hardware_profile::HardwareProfile,
@@ -315,7 +335,7 @@ fn medir_aceitacao(
         Ok(c) => c,
         Err(e) => return Veredito::NaoMedido(format!("configuracao: {e}")),
     };
-    let om = match OutputManager::open(cfg) {
+    let om = match abrir_com_prova(cfg) {
         Ok(o) => o,
         Err(e) => return Veredito::NaoMedido(format!("abrir saida: {e}")),
     };
@@ -362,7 +382,7 @@ fn medir_heartbeat(
         Ok(c) => c,
         Err(e) => return Veredito::NaoMedido(format!("configuracao: {e}")),
     };
-    let om = match OutputManager::open(cfg) {
+    let om = match abrir_com_prova(cfg) {
         Ok(o) => o,
         Err(e) => return Veredito::NaoMedido(format!("abrir saida: {e}")),
     };
@@ -406,7 +426,7 @@ fn medir_queda_de_cabo(
         Ok(c) => c,
         Err(e) => return Veredito::NaoMedido(format!("configuracao: {e}")),
     };
-    let om = match OutputManager::open(cfg) {
+    let om = match abrir_com_prova(cfg) {
         Ok(o) => o,
         Err(e) => return Veredito::NaoMedido(format!("abrir saida: {e}")),
     };

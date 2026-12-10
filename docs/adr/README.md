@@ -15,7 +15,7 @@ recuperada do changelog.
 | [0002](0002-arcswap-substitui-mutex.md) | ArcSwap substitui Mutex no AudioShare | aceito | 2026-06-19 |
 | [0003](0003-ddp-protocolo-preferencial.md) | DDP como protocolo de saída preferencial | aceito | 2026-06-26 |
 | [0004](0004-ed25519-pinned-verification.md) | Verificação de assinatura com chave fixada | aceito | 2026-07-12 |
-| [0005](0005-wifi-proibido-producao.md) | WiFi proibido para shows ao vivo | aceito | 2026-06-03 |
+| [0005](0005-wifi-proibido-producao.md) | WiFi proibido para shows ao vivo (Emenda 1, TD-040: enforcement por tipo no ponto de efeito; D1 alterada — proposta, para revisão) | aceito | 2026-06-03 |
 | [0006](0006-showintent-sem-ia-runtime.md) | ShowIntent: IA só em design-time, nunca em runtime | aceito | 2026-06-28 |
 | [0007](0007-semver-certified-seams.md) | Seams canônicos certificados por SemVer | aceito | 2026-06-28 |
 | [0008](0008-triple-buffer.md) | Triple buffer entre render e send | aceito | 2026-06-03 |

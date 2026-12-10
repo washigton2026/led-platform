@@ -90,7 +90,7 @@ CI: **9 checks obrigatórios** na main (lidos pela API em 2026-11-28): `test (ub
   7 testes + passo audio-core 5/5). `led-pixel-engine` tem 0 em produção.
 - `test (windows-2025)`: bloqueante desde o D11 (ADR-0013 sem emenda: o Windows não orienta a arquitetura); não cobre
   os testes `#[cfg(unix)]`.
-- Governance: `scripts/audit_gate.py` (KB-012) — 39 TD · 25 OK · 12 open · 2 wontfix (TD-029 fechado e TD-041 aberto a 2026-12-04); `test_audit_gate.py` 36/36
+- Governance: `scripts/audit_gate.py` (KB-012) — 42 TD · 26 OK · 13 open · 3 wontfix (TD-040 em pending-verification desde 2026-12-04; TD-042 e TD-043 abertos e TD-044 wontfix a 2026-12-05); `test_audit_gate.py` 36/36
   (`N_GATE`), hook 4/4. Regras do gate: docstring de `scripts/audit_gate.py`. A CI **não** corre o e2e.
 - O que cada job exige, os canários e o histórico: [ROADMAP I.3](./docs/ROADMAP.md), instantâneo de 2026-11-28.
 
@@ -109,6 +109,8 @@ CI: **9 checks obrigatórios** na main (lidos pela API em 2026-11-28): `test (ub
 - Ficheiro novo no `led-console-bin` entra nas `FONTES` do `surface_gate`, senão escapa a todos os gates do crate
   (TD-015).
 - Controlo negativo por variantes: cada variante no seu target, sha256 do binário distinto (KB-015).
+- clippy.toml de segurança: cada entrada com N-cobertura (uma sentinela prova que dispara); entradas inválidas são ignoradas em silêncio (KB-016).
+  O lint muda com o `stable`: os canários correm em cada CI (`scripts/gates/td040_clippy_canarios.sh`, job `test`, Linux); `expect` no item que usa o tipo, não num `use std::net::{…}` (no 1.100.1 o lint não dispara aí; o único `expect` num `use` que resta é o `use` simples do sender.rs).
 
 ## Regras de trabalho
 
@@ -116,7 +118,7 @@ CI: **9 checks obrigatórios** na main (lidos pela API em 2026-11-28): `test (ub
 - Um gate tem de saber reprovar: `N > 0` executados e controlo negativo que o põe vermelho (KB-012).
 - Ficheiro em `watched:` que muda ⇒ evidência regenerada **no mesmo commit**, senão o TD fica `stale` (Critical) —
   regra 3 da docstring de `scripts/audit_gate.py`.
-- Classes de falha permanentes: [`docs/knowledge-base.md`](./docs/knowledge-base.md) (KB-009…KB-015).
+- Classes de falha permanentes: [`docs/knowledge-base.md`](./docs/knowledge-base.md) (KB-009…KB-016).
 
 ## Session changelog
 

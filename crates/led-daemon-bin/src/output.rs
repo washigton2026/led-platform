@@ -21,7 +21,7 @@
 //! (correto) — [`OutputStats`] existe para que a diferença seja observável.
 
 use led_core::{ColorFormat, CompiledLayout, LogicalFrame, OutputError, ProtocolOutput, RgbOrder};
-use led_hal::{CalibrationLut, Hal};
+use led_hal::{CalibrationLut, Hal, SaidaAutorizada};
 use led_hardware_profile::{
     Calibration as ProfileCalibration, HardwareProfile, Protocol, Transport,
 };
@@ -311,6 +311,11 @@ impl OutputConfig {
         pixel_count: usize,
     ) -> Result<Self, String> {
         Self::resolve_muitos(profile, std::slice::from_ref(&spec.to_string()), pixel_count)
+    }
+
+    /// Os endereços dos alvos, por ordem — o que a prova de rede (TD-040) tem de cobrir.
+    pub fn enderecos(&self) -> Vec<SocketAddr> {
+        self.alvos.iter().map(|a| a.addr).collect()
     }
 
     /// Resolve **N** especificações de endereço. `resolve` delega aqui com uma lista de um.
@@ -760,10 +765,40 @@ pub struct OutputManager {
     preto: Vec<led_core::PixelColor>,
 }
 
+/// **TD-040 adenda 4 (A2) — o predicado da cobertura, puro:** o primeiro alvo (endereço E porta) que a prova NÃO
+/// cobre, ou `None`. Sem sockets nem estado: testado por tabela com alvos de rede
+/// (`primeiro_nao_coberto_por_tabela_com_alvos_de_rede`). O `OutputManager::open` só o chama, antes de qualquer
+/// primitiva (estrutural `as_primitivas_…_depois_da_cobertura`).
+fn primeiro_nao_coberto<'a>(alvos: &'a [Alvo], prova: &SaidaAutorizada) -> Option<&'a Alvo> {
+    alvos.iter().find(|a| !prova.cobre(&a.addr))
+}
+
 impl OutputManager {
     /// Constrói a saída a partir da configuração. **É o único sítio do projeto que sabe qual
     /// protocolo está em uso.**
-    pub fn open(cfg: OutputConfig) -> std::io::Result<Self> {
+    ///
+    /// **TD-040 — o ponto de efeito do ADR-0005.** Abrir exige uma [`SaidaAutorizada`] que cubra CADA alvo (endereço
+    /// e porta). Só o led-hal a emite: a `WifiBlockGuard` depois de um check com sucesso (ou do override afirmado),
+    /// ou a `so_loopback` para alvos todos em loopback. Um alvo não coberto é recusado ANTES de qualquer socket —
+    /// esvaziar ou saltar o pré-voo deixa de abrir a saída (K8–K11 da ronda 8d do TD-029).
+    #[expect(clippy::disallowed_types, clippy::disallowed_methods, reason = "TD-040: o único ponto de saída de show, depois da prova")]
+    pub fn open(cfg: OutputConfig, prova: &SaidaAutorizada) -> std::io::Result<Self> {
+        // TD-040 adenda 4 (P-a): uma prova emitida por uma sonda INJETADA só abre saídas nos testes unitários deste crate.
+        // Em qualquer outro artefacto — binários, testes de integração, exemplos; debug ou release; com quaisquer
+        // features — `cfg!(test)` é falso e a prova é recusada antes de qualquer socket. Limite: um
+        // `RUSTFLAGS="--cfg test"` deliberado (gate `nenhum_caminho_de_build_liga_cfg_test`, risco residual do accept).
+        if prova.de_sonda_injetada() && !cfg!(test) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("prova de sonda injetada ({}) recusada: só existe nos testes (ADR-0005, TD-040)", prova.sonda()),
+            ));
+        }
+        if let Some(alvo) = primeiro_nao_coberto(&cfg.alvos, prova) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("alvo nao autorizado pela prova de rede (ADR-0005, TD-040): {}", alvo.addr),
+            ));
+        }
         // **Uma saída por alvo, construída pelo MESMO `match`.** Não há um caminho para um nó
         // e outro para N: o que muda é quantas vezes se percorre a lista (ADR-0029 §1). Um
         // segundo construtor seria a assimetria que este ADR existe para impedir.
@@ -1253,7 +1288,7 @@ mod tests {
             .collect();
 
         let cfg_ordem = cfg.rgb_order();
-        let mgr = OutputManager::open(cfg).expect("abrir cinco saidas");
+        let mgr = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.expect("abrir cinco saidas");
 
         // Cada pixel leva o índice do seu NÓ no canal vermelho. Assim o que chega a cada
         // socket identifica de quem era a fatia — e um nó que receba a fatia errada é
@@ -1362,7 +1397,7 @@ mod tests {
         // O `connect` a `127.0.0.1:1` passa nos dois sistemas (medido, C0.3); é o `send`
         // seguinte que falha. Um erro aqui é um cenário diferente do que este teste descreve
         // — nunca um motivo para passar em silêncio.
-        let mgr = OutputManager::open(cfg)
+        let mgr = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }
             .expect("o `connect` a 127.0.0.1:1 passa em Ubuntu e macOS; se a abertura falhou, \
                      este teste deixou de exercitar o que afirma");
 
@@ -1597,7 +1632,7 @@ mod tests {
         for proto in ["ddp", "artnet", "sacn"] {
             let (sock, addr) = recetor();
             let cfg = cfg_de(preset_de(proto), &addr.to_string(), 8);
-            let om = OutputManager::open(cfg).unwrap_or_else(|e| panic!("{proto}: {e}"));
+            let om = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.unwrap_or_else(|e| panic!("{proto}: {e}"));
 
             om.send(&frame(8, 200)).unwrap_or_else(|e| panic!("{proto}: {e:?}"));
 
@@ -1619,7 +1654,7 @@ mod tests {
         for proto in ["ddp", "artnet", "sacn"] {
             let (sock, addr) = recetor();
             let cfg = cfg_de(preset_de(proto), &addr.to_string(), 8);
-            let om = OutputManager::open(cfg).unwrap();
+            let om = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.unwrap();
             om.send(&frame(8, 128)).unwrap();
             let mut buf = [0u8; 2048];
             let n = sock.recv(&mut buf).unwrap();
@@ -1641,7 +1676,7 @@ mod tests {
         // onde não der, o teste continua válido porque afirma a COERÊNCIA dos contadores,
         // não que a falha aconteça.
         let cfg = cfg_de("esp32-poe-wled-ddp", "127.0.0.1:9", 8);
-        let om = OutputManager::open(cfg).unwrap();
+        let om = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.unwrap();
         let r = om.send(&frame(8, 10));
         let (f, e) = (om.stats().frames(), om.stats().errors());
         assert_eq!(f + e, 1, "todo envio conta exatamente uma vez — nunca desaparece");
@@ -1652,7 +1687,7 @@ mod tests {
     fn contadores_acumulam_por_frame() {
         let (sock, addr) = recetor();
         let cfg = cfg_de("esp32-poe-wled-ddp", &addr.to_string(), 4);
-        let om = OutputManager::open(cfg).unwrap();
+        let om = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.unwrap();
         for i in 0..5u8 {
             om.send(&frame(4, i)).unwrap();
         }
@@ -1660,6 +1695,1164 @@ mod tests {
         let mut buf = [0u8; 2048];
         for _ in 0..5 {
             assert!(sock.recv(&mut buf).is_ok(), "os 5 datagramas têm de chegar");
+        }
+    }
+
+    // ── TD-040: o ponto de efeito do ADR-0005 ──────────────────────────────────────────────────────────
+
+    /// Uma saída com estes alvos, pelo preset do protocolo (a fatia repartida em partes iguais).
+    fn saida_com(proto: &str, alvos: &[SocketAddr]) -> OutputConfig {
+        let mut cfg = cfg_de(preset_de(proto), &alvos[0].to_string(), 8);
+        let base = cfg.alvos[0];
+        let por = 8 / alvos.len();
+        cfg.alvos = alvos
+            .iter()
+            .enumerate()
+            .map(|(i, a)| Alvo { addr: *a, pixel_offset: (i * por) as u32, pixel_count: por, ..base })
+            .collect();
+        cfg
+    }
+
+    /// **TD-040 — o required_test do fecho (Q9): a saída só abre os alvos que a prova cobre.**
+    /// Prova {vazia, subconjunto, igual, superconjunto, disjunta} × saída {1 alvo, 2 alvos, 3 alvos} × protocolo
+    /// {ddp, artnet, sacn}. O esperado está escrito à mão por tipo de prova: só «igual» e «superconjunto» abrem. Uma
+    /// recusa é `PermissionDenied` antes de qualquer socket e nomeia o alvo; nada chega aos recetores. Uma abertura
+    /// põe bytes no fio do recetor em loopback. Só loopback, com recetores locais (regra do proprietário, 2026-12-05;
+    /// accept v4 adenda 1 §2).
+    #[test]
+    fn a_saida_so_abre_os_alvos_que_a_prova_cobre() {
+        use std::sync::Arc;
+        // A prova para alvos de rede vem da guarda (sonda injetada a medir «sem WiFi»): só o led-hal a emite.
+        let guarda = led_hal::WifiBlockGuard::com_comandos(Arc::new(|| Ok(String::new())), Arc::new(|_: &str| None));
+        let emitir = |alvos: &[SocketAddr]| guarda.autorizar(alvos).em_partes().1.expect("a guarda injetada mede sem WiFi");
+        // (tipo de prova, abre?) — escrito à mão
+        let tipos: [(&str, bool); 5] =
+            [("vazia", false), ("subconjunto", false), ("igual", true), ("superconjunto", true), ("disjunta", false)];
+        let mut casos = 0;
+        for proto in ["ddp", "artnet", "sacn"] {
+            for saida in ["1 alvo", "2 alvos", "3 alvos"] {
+                for (tipo, abre) in tipos {
+                    let (r1, a1) = recetor();
+                    let (_r2, a2) = recetor();
+                    let (_r3, a3) = recetor();
+                    let (_r4, fora) = recetor();
+                    r1.set_read_timeout(Some(std::time::Duration::from_millis(if abre { 2000 } else { 100 }))).unwrap();
+                    let alvos: Vec<SocketAddr> = match saida {
+                        "1 alvo" => vec![a1],
+                        "2 alvos" => vec![a1, a2],
+                        _ => vec![a1, a2, a3],
+                    };
+                    let cobertos: Vec<SocketAddr> = match tipo {
+                        "vazia" => vec![],
+                        // o último alvo fica de fora (com 1 alvo, é a prova vazia)
+                        "subconjunto" => alvos[..alvos.len() - 1].to_vec(),
+                        "igual" => alvos.clone(),
+                        "superconjunto" => [alvos.clone(), vec![fora]].concat(),
+                        _ => vec![fora],
+                    };
+                    let prova = emitir(&cobertos);
+                    let caso = format!("{proto} · {saida} · prova {tipo}");
+                    match OutputManager::open(saida_com(proto, &alvos), &prova) {
+                        Ok(om) => {
+                            assert!(abre, "{caso}: abriu sem a prova cobrir todos os alvos");
+                            om.send(&frame(8, 200)).unwrap_or_else(|e| panic!("{caso}: {e:?}"));
+                            let mut buf = [0u8; 2048];
+                            let n = r1.recv(&mut buf).unwrap_or_else(|e| panic!("{caso}: nada chegou ao recetor: {e}"));
+                            assert!(n > 0, "{caso}");
+                        }
+                        Err(e) => {
+                            assert!(!abre, "{caso}: recusou com a prova a cobrir todos os alvos: {e}");
+                            assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{caso}: {e}");
+                            let primeiro = alvos.iter().find(|a| !cobertos.contains(a)).unwrap();
+                            assert!(e.to_string().contains(&primeiro.to_string()), "{caso}: a recusa nomeia {primeiro}: {e}");
+                            let mut buf = [0u8; 2048];
+                            assert!(r1.recv(&mut buf).is_err(), "{caso}: nada pode chegar ao recetor");
+                        }
+                    }
+                    casos += 1;
+                }
+            }
+        }
+        assert_eq!(casos, 3 * 3 * 5, "3 protocolos × 3 saídas × 5 provas");
+    }
+
+    // ── TD-040 adenda 4 (A2): a cobertura também para alvos de REDE ────────────────────────────────────────
+    //
+    // A ronda 1 do Gauntlet G2 mostrou (M7) que o required_test acima, só com alvos em loopback, ficava verde com a
+    // cobertura desligada para alvos de rede. Os dois testes abaixo fecham isso SEM tráfego: o predicado é puro, e no
+    // `open` a recusa vem antes de qualquer socket (nada é enviado; os únicos sockets são recetores em loopback).
+    // Os alvos de rede são de documentação, RFC 5737: TEST-NET-2 (198.51.100.0/24) e TEST-NET-3 (203.0.113.0/24) —
+    // nunca pertencem a um rig, e o TEST-NET-1 continua exclusivo do sonda_de_rede.rs (accept v4 adenda 1 §2).
+
+    fn rede(porta: u16) -> SocketAddr {
+        SocketAddr::from(([198, 51, 100, 10], porta))
+    }
+
+    fn rede_b() -> SocketAddr {
+        SocketAddr::from(([203, 0, 113, 5], 4048))
+    }
+
+    /// A prova para alvos de rede vem da guarda (sonda injetada a medir «sem WiFi»): só o led-hal a emite.
+    fn prova_para(alvos: &[SocketAddr]) -> SaidaAutorizada {
+        use std::sync::Arc;
+        if let Some(p) = SaidaAutorizada::so_loopback(alvos) {
+            return p;
+        }
+        let guarda = led_hal::WifiBlockGuard::com_comandos(Arc::new(|| Ok(String::new())), Arc::new(|_: &str| None));
+        guarda.autorizar(alvos).em_partes().1.expect("a guarda injetada mede sem WiFi")
+    }
+
+    /// **TD-040 adenda 4 (A2) — o predicado puro, por tabela, com alvos de rede.** Escrito à mão: (alvos do palco,
+    /// alvos da prova, o primeiro não coberto esperado).
+    #[test]
+    fn primeiro_nao_coberto_por_tabela_com_alvos_de_rede() {
+        let lo1: SocketAddr = "127.0.0.1:41001".parse().unwrap();
+        let lo2: SocketAddr = "127.0.0.1:41002".parse().unwrap();
+        // (caso, palco, cobertos, o primeiro não coberto esperado)
+        type Caso = (&'static str, Vec<SocketAddr>, Vec<SocketAddr>, Option<SocketAddr>);
+        let tabela: Vec<Caso> = vec![
+            ("loopback coberto", vec![lo1], vec![lo1], None),
+            ("misto, prova só do loopback", vec![lo1, rede(4048)], vec![lo1], Some(rede(4048))),
+            ("misto, a rede primeiro", vec![rede(4048), lo1], vec![lo1], Some(rede(4048))),
+            ("só rede, prova só do loopback", vec![rede(4048)], vec![lo1], Some(rede(4048))),
+            ("rede, prova de outra porta", vec![rede(4048)], vec![rede(4049)], Some(rede(4048))),
+            ("rede coberta", vec![rede(4048)], vec![rede(4048)], None),
+            ("rede coberta e outra rede não", vec![rede(4048), rede_b()], vec![rede(4048)], Some(rede_b())),
+            ("o último de três", vec![lo1, rede(4048), rede_b()], vec![lo1, rede(4048)], Some(rede_b())),
+            ("loopback de outra porta", vec![lo1, lo2], vec![lo1], Some(lo2)),
+        ];
+        for (caso, palco, cobertos, esperado) in tabela {
+            let cfg = saida_com("ddp", &palco);
+            let prova = prova_para(&cobertos);
+            let visto = primeiro_nao_coberto(&cfg.alvos, &prova).map(|a| a.addr);
+            assert_eq!(visto, esperado, "{caso}");
+        }
+    }
+
+    /// **TD-040 adenda 4 (A2) — o 2.º required_test: o `open` recusa alvos de rede que a prova não cobre**, nos três
+    /// protocolos, antes de qualquer socket. Nada é enviado: o recetor em loopback do palco misto não recebe nada.
+    #[test]
+    fn a_saida_recusa_alvos_de_rede_que_a_prova_nao_cobre() {
+        let mut casos = 0;
+        for proto in ["ddp", "artnet", "sacn"] {
+            let (r_lo, lo) = recetor();
+            let (_r_lo2, lo2) = recetor();
+            r_lo.set_read_timeout(Some(std::time::Duration::from_millis(100))).unwrap();
+            // (caso, palco, cobertos, alvo que a recusa tem de nomear)
+            let recusas: [(&str, Vec<SocketAddr>, Vec<SocketAddr>, SocketAddr); 5] = [
+                ("misto, prova só do loopback", vec![lo, rede(4048)], vec![lo], rede(4048)),
+                ("só rede, prova só do loopback", vec![rede(4048)], vec![lo], rede(4048)),
+                ("rede, prova de outra porta", vec![rede(4048)], vec![rede(4049)], rede(4048)),
+                ("duas redes, prova de uma", vec![rede(4048), rede_b()], vec![rede(4048)], rede_b()),
+                ("dois loopback, prova de um", vec![lo, lo2], vec![lo], lo2),
+            ];
+            for (caso, palco, cobertos, nomeado) in recusas {
+                let caso = format!("{proto} · {caso}");
+                match OutputManager::open(saida_com(proto, &palco), &prova_para(&cobertos)) {
+                    Ok(_) => panic!("{caso}: abriu com um alvo que a prova não cobre"),
+                    Err(e) => {
+                        assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{caso}: {e}");
+                        assert!(e.to_string().contains(&nomeado.to_string()), "{caso}: a recusa nomeia {nomeado}: {e}");
+                    }
+                }
+                let mut buf = [0u8; 2048];
+                assert!(r_lo.recv(&mut buf).is_err(), "{caso}: nada pode chegar ao recetor");
+                casos += 1;
+            }
+            // positivo: com a prova a cobrir o alvo (loopback), abre e o frame chega
+            r_lo.set_read_timeout(Some(std::time::Duration::from_millis(2000))).unwrap();
+            let om = OutputManager::open(saida_com(proto, &[lo]), &prova_para(&[lo]))
+                .unwrap_or_else(|e| panic!("{proto}: recusou com a prova a cobrir o alvo: {e}"));
+            om.send(&frame(8, 200)).unwrap_or_else(|e| panic!("{proto}: {e:?}"));
+            let mut buf = [0u8; 2048];
+            assert!(r_lo.recv(&mut buf).unwrap_or_else(|e| panic!("{proto}: nada chegou: {e}")) > 0);
+            casos += 1;
+        }
+        assert_eq!(casos, 3 * 6, "3 protocolos × (5 recusas + 1 abertura)");
+    }
+
+    // ── Q5: as primitivas de saída só no `OutputManager::open`, e a cobertura antes delas ───────────────
+    //
+    // TD-040, accept v3: a lista de primitivas deixou de ser escrita à mão (o P2 da F5 abriu um `DdpBackend`
+    // que a lista de 4 nomes não via). É DERIVADA do fonte de produção do led-protocols e do led-player:
+    // um item público que menciona um tipo de socket, ou outra primitiva, é primitiva — por ponto fixo.
+
+    use quote::ToTokens;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    fn tokens(t: &impl ToTokens) -> String {
+        t.to_token_stream().to_string()
+    }
+
+    fn e_cfg_test(attrs: &[syn::Attribute]) -> bool {
+        attrs.iter().any(|a| {
+            let t = tokens(&a.meta);
+            a.path().is_ident("cfg") && (t == "cfg (test)" || t.starts_with("cfg (all (test ,"))
+        })
+    }
+
+    /// Os identificadores de um texto de tokens — é assim que se lê o interior de uma macro, que o `syn`
+    /// não analisa (a P1 da F5: o construtor dentro de `vec![…]`).
+    fn palavras(s: &str) -> impl Iterator<Item = String> + '_ {
+        s.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).map(String::from)
+    }
+
+    /// Os tipos de socket do sistema: a semente da derivação.
+    const SEMENTES: [&str; 4] = ["UdpSocket", "TcpStream", "TcpListener", "socket2"];
+
+    /// Todos os identificadores de um item, incluindo os de dentro das macros. Os comentários de
+    /// documentação não entram (são literais, não identificadores).
+    #[derive(Default)]
+    struct Idents(BTreeSet<String>);
+
+    impl<'ast> syn::visit::Visit<'ast> for Idents {
+        fn visit_ident(&mut self, i: &'ast syn::Ident) {
+            self.0.insert(i.to_string());
+        }
+        fn visit_macro(&mut self, m: &'ast syn::Macro) {
+            syn::visit::visit_macro(self, m);
+            self.0.extend(palavras(&m.tokens.to_string()));
+        }
+    }
+
+    /// Um item de produção do crate de saída: se é público, o que menciona e que traits do crate implementa.
+    #[derive(Default)]
+    struct Entrada {
+        publico: bool,
+        idents: BTreeSet<String>,
+        implementa: BTreeSet<String>,
+    }
+
+    /// As entradas de um ficheiro, fora de `#[cfg(test)]`. Os `impl` juntam-se ao tipo (os métodos são dele).
+    fn entradas(itens: &[syn::Item], mapa: &mut BTreeMap<String, Entrada>) {
+        use syn::visit::Visit;
+        for it in itens {
+            let mut v = Idents::default();
+            let publico = |vis: &syn::Visibility| matches!(vis, syn::Visibility::Public(_));
+            let (nome, e_publico, implementa) = match it {
+                syn::Item::Struct(s) if !e_cfg_test(&s.attrs) => {
+                    v.visit_item_struct(s);
+                    (s.ident.to_string(), publico(&s.vis), None)
+                }
+                syn::Item::Enum(e) if !e_cfg_test(&e.attrs) => {
+                    v.visit_item_enum(e);
+                    (e.ident.to_string(), publico(&e.vis), None)
+                }
+                syn::Item::Fn(f) if !e_cfg_test(&f.attrs) => {
+                    v.visit_item_fn(f);
+                    (f.sig.ident.to_string(), publico(&f.vis), None)
+                }
+                syn::Item::Trait(t) if !e_cfg_test(&t.attrs) => {
+                    v.visit_item_trait(t);
+                    (t.ident.to_string(), publico(&t.vis), None)
+                }
+                syn::Item::Impl(i) if !e_cfg_test(&i.attrs) => {
+                    let syn::Type::Path(p) = &*i.self_ty else { continue };
+                    v.visit_item_impl(i);
+                    let tr = i.trait_.as_ref().map(|(_, t, _)| t.segments.last().unwrap().ident.to_string());
+                    (p.path.segments.last().unwrap().ident.to_string(), false, tr)
+                }
+                syn::Item::Mod(m) if !e_cfg_test(&m.attrs) => {
+                    if let Some((_, dentro)) = &m.content { entradas(dentro, mapa) }
+                    continue;
+                }
+                _ => continue,
+            };
+            let e = mapa.entry(nome).or_default();
+            e.publico |= e_publico;
+            e.idents.extend(v.0);
+            e.implementa.extend(implementa);
+        }
+    }
+
+    /// Ponto fixo: um item é primitiva se menciona uma semente ou uma primitiva; um trait do crate é
+    /// primitiva se uma primitiva o implementa. Devolve só os públicos (os que o daemon pode nomear).
+    fn derivar(mapa: &BTreeMap<String, Entrada>, sementes: &BTreeSet<String>) -> BTreeSet<String> {
+        let mut prim = BTreeSet::new();
+        loop {
+            let antes = prim.len();
+            for (nome, e) in mapa {
+                if e.idents.iter().any(|i| i != nome && (sementes.contains(i) || prim.contains(i))) {
+                    prim.insert(nome.clone());
+                    prim.extend(e.implementa.iter().filter(|t| mapa.contains_key(*t)).cloned());
+                }
+            }
+            if prim.len() == antes { break }
+        }
+        prim.retain(|n| mapa[n].publico);
+        prim
+    }
+
+    fn fontes(dir: &std::path::Path, excluir: &[&str]) -> Vec<(String, syn::File)> {
+        fn andar(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() { andar(&p, out) } else if p.extension().is_some_and(|x| x == "rs") { out.push(p) }
+            }
+        }
+        let mut ps = Vec::new();
+        andar(dir, &mut ps);
+        ps.sort();
+        ps.iter()
+            .map(|p| (p.strip_prefix(dir).unwrap().to_string_lossy().replace('\\', "/"), p))
+            .filter(|(nome, _)| !excluir.contains(&nome.as_str()))
+            .map(|(nome, p)| (nome, syn::parse_file(&std::fs::read_to_string(p).unwrap().replace("\r\n", "\n")).unwrap()))
+            .collect()
+    }
+
+    fn derivar_de(ficheiros: &[syn::File], sementes: &BTreeSet<String>) -> BTreeSet<String> {
+        let mut mapa = BTreeMap::new();
+        for f in ficheiros { entradas(&f.items, &mut mapa) }
+        derivar(&mapa, sementes)
+    }
+
+    /// As primitivas de saída: as do led-protocols, e as do led-player (lib) que as usam.
+    fn primitivas_derivadas() -> BTreeSet<String> {
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let sementes: BTreeSet<String> = SEMENTES.iter().map(|s| s.to_string()).collect();
+        let protocolos = fontes(&crates.join("led-protocols/src"), &[]);
+        assert!(protocolos.len() >= 8, "premissa: leu o led-protocols ({})", protocolos.len());
+        let mut prim = derivar_de(&protocolos.into_iter().map(|(_, f)| f).collect::<Vec<_>>(), &sementes);
+        let player = fontes(&crates.join("led-player/src"), &["main.rs"]);
+        assert!(!player.is_empty(), "premissa: leu o led-player");
+        let mais = derivar_de(&player.into_iter().map(|(_, f)| f).collect::<Vec<_>>(), &sementes.union(&prim).cloned().collect());
+        prim.extend(mais);
+        prim
+    }
+
+    struct Primitivas {
+        nomes: BTreeSet<String>,
+        contexto: Vec<String>,
+        /// (contexto `Tipo::fn` ou `fn`, caminho) de cada uso de uma primitiva em produção.
+        usos: Vec<(String, String)>,
+    }
+
+    impl Primitivas {
+        fn registar(&mut self, caminho: String) {
+            self.usos.push((self.contexto.last().cloned().unwrap_or_else(|| "<item>".into()), caminho));
+        }
+    }
+
+    impl<'ast> syn::visit::Visit<'ast> for Primitivas {
+        fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+            if !e_cfg_test(&m.attrs) { syn::visit::visit_item_mod(self, m); }
+        }
+        fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+            self.contexto.push(tokens(&i.self_ty).replace(' ', ""));
+            syn::visit::visit_item_impl(self, i);
+            self.contexto.pop();
+        }
+        fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+            let tipo = self.contexto.last().cloned().unwrap_or_default();
+            self.contexto.push(format!("{tipo}::{}", f.sig.ident));
+            syn::visit::visit_impl_item_fn(self, f);
+            self.contexto.pop();
+        }
+        fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+            if e_cfg_test(&f.attrs) { return; }
+            self.contexto.push(f.sig.ident.to_string());
+            syn::visit::visit_item_fn(self, f);
+            self.contexto.pop();
+        }
+        fn visit_path(&mut self, p: &'ast syn::Path) {
+            let segs: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
+            if segs.iter().any(|s| self.nomes.contains(s)) || segs.windows(2).any(|w| w[0] == "UdpSocket" && w[1] == "bind") {
+                self.registar(segs.join("::"));
+            }
+            syn::visit::visit_path(self, p);
+        }
+        fn visit_macro(&mut self, m: &'ast syn::Macro) {
+            syn::visit::visit_macro(self, m);
+            let dentro: Vec<String> = palavras(&m.tokens.to_string()).filter(|w| self.nomes.contains(w)).collect();
+            for w in dentro { self.registar(format!("{}!{{{w}}}", tokens(&m.path).replace(' ', ""))) }
+        }
+        fn visit_use_name(&mut self, n: &'ast syn::UseName) {
+            if self.nomes.contains(&n.ident.to_string()) { self.usos.push(("use".into(), n.ident.to_string())) }
+        }
+        fn visit_use_rename(&mut self, r: &'ast syn::UseRename) {
+            if self.nomes.contains(&r.ident.to_string()) {
+                self.usos.push(("use".into(), format!("{} as {}", r.ident, r.rename)));
+            }
+        }
+    }
+
+    /// O que é permitido: qualquer primitiva no `OutputManager::open` (output.rs); a descoberta ArtPoll do
+    /// pré-voo (`ArtPollPresence::probe` → `discover_controllers`, fora do âmbito pela accept-v2 §3.3); e o
+    /// socket do ArtPoll do hwcheck (não é saída de show). Mais nada, em nenhum ficheiro de produção do crate.
+    fn verificar_primitivas(nomes: &BTreeSet<String>, ficheiro: &str, f: &syn::File) {
+        use syn::visit::Visit;
+        let mut v = Primitivas { nomes: nomes.clone(), contexto: Vec::new(), usos: Vec::new() };
+        v.visit_file(f);
+        let fora: Vec<&(String, String)> = v
+            .usos
+            .iter()
+            .filter(|(ctx, caminho)| {
+                let no_open = ficheiro == "output.rs" && ctx == "OutputManager::open";
+                let descoberta = ficheiro == "preflight.rs"
+                    && ctx == "ArtPollPresence::probe"
+                    && caminho == "led_protocols::discover_controllers";
+                let artpoll = ficheiro == "bin/lumyx-hwcheck.rs" && ctx == "medir_artpoll" && caminho == "UdpSocket::bind";
+                !(no_open || descoberta || artpoll)
+            })
+            .collect();
+        assert!(fora.is_empty(), "{ficheiro}: primitiva de saída fora do OutputManager::open (Q5): {fora:?}");
+    }
+
+    /// No `OutputManager::open`, a verificação de cobertura (`cobre`) vem ANTES da primeira primitiva.
+    fn verificar_cobertura_primeiro(nomes: &BTreeSet<String>, f: &syn::File) {
+        let mut corpo = None;
+        for it in &f.items {
+            if let syn::Item::Impl(i) = it {
+                if tokens(&i.self_ty) == "OutputManager" {
+                    for ii in &i.items {
+                        if let syn::ImplItem::Fn(x) = ii {
+                            if x.sig.ident == "open" { corpo = Some(tokens(&x.block)); }
+                        }
+                    }
+                }
+            }
+        }
+        let w: Vec<String> = palavras(&corpo.expect("OutputManager::open existe")).collect();
+        // TD-040 adenda 4 (P-a): a recusa por proveniência (`de_sonda_injetada` com `cfg!(test)`) é a 1.ª coisa do open.
+        let prov = w.iter().position(|x| x == "de_sonda_injetada").expect("o open recusa a prova de sonda injetada");
+        assert!(
+            w[prov..].iter().take(12).any(|x| x == "cfg") && w[prov..].iter().take(12).any(|x| x == "test"),
+            "a recusa por proveniência é condicionada a cfg!(test): {:?}",
+            &w[prov..(prov + 12).min(w.len())]
+        );
+        // TD-040 adenda 4 (A2): a cobertura é o predicado puro `primeiro_nao_coberto` (que procura em todos os alvos com
+        // `cobre`) ou um `cobre` direto.
+        let cobre = w.iter().position(|x| x == "cobre" || x == "primeiro_nao_coberto").expect("o open verifica a cobertura");
+        assert!(prov < cobre, "a recusa por proveniência vem antes da cobertura");
+        if w[cobre] == "primeiro_nao_coberto" {
+            let predicado = f.items.iter().find_map(|it| match it {
+                syn::Item::Fn(x) if x.sig.ident == "primeiro_nao_coberto" => Some(tokens(&x.block)),
+                _ => None,
+            });
+            let p: Vec<String> = palavras(&predicado.expect("o predicado primeiro_nao_coberto existe no módulo")).collect();
+            assert!(
+                p.iter().any(|x| x == "find") && p.iter().any(|x| x == "cobre") && p.iter().any(|x| x == "alvos"),
+                "o predicado primeiro_nao_coberto tem de procurar em TODOS os alvos o que a prova não cobre: {p:?}"
+            );
+        }
+        let primeiro = w.iter().position(|x| nomes.contains(x)).expect("o open constrói as saídas");
+        assert!(cobre < primeiro, "a cobertura tem de vir antes da primeira primitiva (TD-040): {}", w[primeiro]);
+        assert!(
+            w[..primeiro].windows(2).any(|p| p[0] == "return" && p[1] == "Err"),
+            "um alvo não coberto devolve erro antes de construir"
+        );
+    }
+
+    // ── TD-040 adenda 5 (P-b): a recusa por proveniência tem a FORMA EXATA ──────────────────────────────────
+    //
+    // A ronda G2 sobre a8b05c3 (2026-12-09) achou A2o: `if prova.de_sonda_injetada() && !cfg!(test) &&
+    // cfg!(debug_assertions)` deixava um build release abrir a saída com a prova de uma sonda injetada, e o estrutural da
+    // adenda 4 (que procurava as palavras) continuava verde. A 1.ª instrução do `open` tem de ser, token a token:
+    //   if prova.de_sonda_injetada() && !cfg!(test) { return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, …)); }
+    // sem `else`, com um só `return Err(…PermissionDenied…)` no bloco.
+
+    fn verificar_recusa_exata(f: &syn::File) {
+        let mut open = None;
+        for it in &f.items {
+            if let syn::Item::Impl(i) = it {
+                if tokens(&i.self_ty) == "OutputManager" {
+                    for ii in &i.items {
+                        if let syn::ImplItem::Fn(x) = ii {
+                            if x.sig.ident == "open" { assert!(open.is_none(), "dois open"); open = Some(x.block.clone()); }
+                        }
+                    }
+                }
+            }
+        }
+        let open = open.expect("OutputManager::open existe");
+        let primeira = open.stmts.first().expect("o open tem instruções");
+        let syn::Stmt::Expr(syn::Expr::If(se), _) = primeira else {
+            panic!("a 1.ª instrução do open é o `if` da recusa por proveniência: {}", tokens(primeira))
+        };
+        let aceite = tokens(&syn::parse_str::<syn::Expr>("prova.de_sonda_injetada() && !cfg!(test)").unwrap());
+        assert_eq!(tokens(&se.cond), aceite, "a condição da recusa é exatamente a aceite (A2o)");
+        assert!(se.else_branch.is_none(), "a recusa não tem else");
+        assert_eq!(se.then_branch.stmts.len(), 1, "o bloco da recusa tem uma só instrução");
+        let corpo = tokens(&se.then_branch.stmts[0]);
+        assert!(
+            corpo.starts_with("return Err (std :: io :: Error :: new (std :: io :: ErrorKind :: PermissionDenied ,"),
+            "a recusa devolve PermissionDenied: {corpo}"
+        );
+    }
+
+    #[test]
+    fn a_recusa_por_proveniencia_tem_a_forma_exata() {
+        let src = include_str!("output.rs").replace("\r\n", "\n");
+        let p = |s: &str| syn::parse_file(s).expect("parse");
+        verificar_recusa_exata(&p(&src));
+        let cond = "        if prova.de_sonda_injetada() && !cfg!(test) {\n";
+        assert_eq!(src.matches(cond).count(), 1, "premissa: a condição aparece uma vez, no open");
+        // KB-012: cada mutação do código de produção tem de reprovar.
+        let iscas = [
+            ("A2o debug_assertions", src.replacen(cond, "        if prova.de_sonda_injetada() && !cfg!(test) && cfg!(debug_assertions) {\n", 1)),
+            // montado com concat!: o tests/sonda_de_rede.rs (a_flag_nao_vem_do_ambiente) reprova o texto da leitura do
+            // ambiente no src, mesmo numa string.
+            ("env da CI", src.replacen(cond, concat!("        if prova.de_sonda_injetada() && !cfg!(test) && std::en", "v::va", "r(\"GITHUB_ACTIONS\").is_ok() {\n"), 1)),
+            ("feature", src.replacen(cond, "        if prova.de_sonda_injetada() && !cfg!(test) && !cfg!(feature = \"x\") {\n", 1)),
+            ("ou em vez de e", src.replacen(cond, "        if prova.de_sonda_injetada() || !cfg!(test) {\n", 1)),
+            ("instrução antes", src.replacen(cond, "        let _ = 0;\n        if prova.de_sonda_injetada() && !cfg!(test) {\n", 1)),
+            ("cfg trocado", src.replacen(cond, "        if prova.de_sonda_injetada() && !cfg!(debug_assertions) {\n", 1)),
+            ("Ok em vez de Err", src.replacen("            return Err(std::io::Error::new(\n                std::io::ErrorKind::PermissionDenied,\n                format!(\"prova de sonda injetada", "            return Ok(Self::sem_alvos()); #[allow(unreachable_code)] return Err(std::io::Error::new(\n                std::io::ErrorKind::PermissionDenied,\n                format!(\"prova de sonda injetada", 1)),
+        ];
+        for (nome, s) in iscas {
+            assert_ne!(s, src, "premissa: a isca «{nome}» mudou o ficheiro");
+            assert!(std::panic::catch_unwind(|| verificar_recusa_exata(&p(&s))).is_err(), "não visto: {nome}");
+        }
+    }
+
+    #[test]
+    fn as_primitivas_de_saida_so_abrem_no_output_manager_open_depois_da_cobertura() {
+        let nomes = primitivas_derivadas();
+        eprintln!("primitivas derivadas ({}): {nomes:?}", nomes.len());
+        // Piso anti-vácuo: a derivação vê pelo menos o que a lista à mão via e o que lhe escapou (P2 da F5)...
+        for n in [
+            "DdpOutput", "ArtNetDevice", "SacnDevice", "DdpDevice", "bind_sender",
+            "DdpBackend", "SacnBackend", "RouterDevice", "ParallelSender", "ProtocolBackend",
+        ] {
+            assert!(nomes.contains(n), "a derivação não viu {n}: {nomes:?}");
+        }
+        // ... e não é «tudo»: as funções puras de pacote não abrem sockets.
+        for n in ["build_ddp_packet", "parse_ddp_packet", "build_art_poll", "parse_art_poll_reply", "HEARTBEAT_MS"] {
+            assert!(!nomes.contains(n), "a derivação apanhou uma função pura: {n}");
+        }
+
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let ficheiros = fontes(&src, &[]);
+        assert!(ficheiros.len() >= 10, "premissa: leu o src ({})", ficheiros.len());
+        for (nome, f) in &ficheiros {
+            verificar_primitivas(&nomes, nome, f);
+        }
+        verificar_cobertura_primeiro(&nomes, &syn::parse_file(&include_str!("output.rs").replace("\r\n", "\n")).unwrap());
+
+        // controlo negativo dos detetores (KB-012)
+        for (ficheiro, isca) in [
+            ("run.rs", "fn f() { let _ = led_protocols::SacnDevice::unicast(1, a, c, \"x\"); }"),
+            ("run.rs", "fn f() { let _ = led_player::DdpOutput::with_limits(a, 1, c, 1, 1); }"),
+            ("run.rs", "use led_protocols::ArtNetDevice as Saida;"),
+            ("run.rs", "use led_protocols::ParallelSender;"),
+            ("stage.rs", "fn f() { let _ = led_protocols::bind_sender(None); }"),
+            ("output.rs", "impl OutputManager { fn outra() { let _ = led_protocols::ArtNetDevice::unicast(1, a); } }"),
+            ("bin/lumyx-hwcheck.rs", "fn medir_aceitacao() { let _ = std::net::UdpSocket::bind(a); }"),
+            // o P2 da F5: um blackout de boa-fé que abre um `DdpBackend` fora do open
+            (
+                "output.rs",
+                "impl OutputConfig { pub fn apagar_o_rig(&self) { for alvo in &self.alvos { let b = led_protocols::DdpBackend::new(alvo.addr, alvo.pixel_offset); } } }",
+            ),
+            // a P1 da F5: o construtor dentro de uma macro
+            ("run.rs", "fn f() { let v = vec![led_protocols::ArtNetDevice::unicast(1, a)]; }"),
+            // a exceção da descoberta é exata: outro chamador, ou outra primitiva no mesmo, reprova
+            ("preflight.rs", "impl X for ArtPollPresence { fn outra() { let _ = led_protocols::discover_controllers(a, t); } }"),
+            ("preflight.rs", "impl X for ArtPollPresence { fn probe() { let _ = led_protocols::poll_conflicts(a, t); } }"),
+        ] {
+            let f = syn::parse_file(isca).unwrap();
+            assert!(std::panic::catch_unwind(|| verificar_primitivas(&nomes, ficheiro, &f)).is_err(), "não visto: {ficheiro}: {isca}");
+        }
+
+        // Uma primitiva NOVA no crate de saída é apanhada sem tocar neste teste: deriva-se de um fonte fictício.
+        let ficticio = syn::parse_file(
+            "pub struct NovaSaida { s: std::net::UdpSocket }
+             impl NovaSaida { pub fn abrir() -> Self { todo!() } }
+             pub fn embrulho() -> NovaSaida { NovaSaida::abrir() }
+             pub fn pura(x: u8) -> u8 { x }
+             struct Privada { s: UdpSocket }",
+        )
+        .unwrap();
+        let sementes: BTreeSet<String> = SEMENTES.iter().map(|s| s.to_string()).collect();
+        let novas = derivar_de(&[ficticio], &sementes);
+        assert_eq!(novas, ["NovaSaida", "embrulho"].iter().map(|s| s.to_string()).collect(), "derivação do fonte fictício");
+        for isca in ["fn f() { let _ = led_protocols::embrulho(); }", "fn f() { let _ = led_protocols::NovaSaida::abrir(); }"] {
+            let f = syn::parse_file(isca).unwrap();
+            assert!(std::panic::catch_unwind(|| verificar_primitivas(&novas, "run.rs", &f)).is_err(), "primitiva nova não vista: {isca}");
+        }
+
+        // TD-040 adenda 4 (P-a): cada isca tem a recusa por proveniência correta, para reprovar SÓ pela cobertura
+        let prov = "if prova.de_sonda_injetada() && !cfg!(test) { return Err(e); }";
+        let depois = syn::parse_file(&format!(
+            "impl OutputManager {{ fn open() {{ {prov} let d = led_protocols::SacnDevice::unicast(1, a, c, \"x\"); if !prova.cobre(&a) {{ return Err(e); }} }} }}"
+        ))
+        .unwrap();
+        assert!(std::panic::catch_unwind(|| verificar_cobertura_primeiro(&nomes, &depois)).is_err(), "cobertura depois do construtor não vista");
+        // e a premissa: a mesma forma com a cobertura ANTES passa (a isca reprova pela ordem, não por outra razão)
+        let antes = syn::parse_file(&format!(
+            "impl OutputManager {{ fn open() {{ {prov} if !prova.cobre(&a) {{ return Err(e); }} let d = led_protocols::SacnDevice::unicast(1, a, c, \"x\"); }} }}"
+        ))
+        .unwrap();
+        verificar_cobertura_primeiro(&nomes, &antes);
+        // as iscas da recusa por proveniência: ausente, sem `cfg!(test)`, ou depois da cobertura
+        for (caso, corpo) in [
+            ("sem recusa", "if !prova.cobre(&a) { return Err(e); } let d = led_protocols::SacnDevice::unicast(1, a, c, \"x\");".to_string()),
+            ("recusa sem cfg(test)", "if prova.de_sonda_injetada() { return Err(e); } if !prova.cobre(&a) { return Err(e); } let d = led_protocols::SacnDevice::unicast(1, a, c, \"x\");".to_string()),
+            ("recusa depois da cobertura", format!("if !prova.cobre(&a) {{ return Err(e); }} {prov} let d = led_protocols::SacnDevice::unicast(1, a, c, \"x\");")),
+        ] {
+            let f = syn::parse_file(&format!("impl OutputManager {{ fn open() {{ {corpo} }} }}")).unwrap();
+            assert!(std::panic::catch_unwind(|| verificar_cobertura_primeiro(&nomes, &f)).is_err(), "não visto: {caso}");
+        }
+    }
+
+    // ── TD-040, accept v4: a classe fecha por ARQUITETURA ───────────────────────────────────────────────
+    //
+    // Os sockets e as primitivas de saída são `disallowed-types`/`disallowed-methods` do clippy (clippy.toml do
+    // led-daemon-bin e do led-protocols). O compilador vê o interior das macros; o syn acima não (o P2b da F7, um
+    // `UdpSocket::bind` dentro de `thread_local!{}`). Este gate fixa ONDE o lint pode ceder: cada atributo que nomeie
+    // estes lints, ou os grupos que os contêm, nos dois crates é EXATAMENTE um dos autorizados. Os nomes montam-se
+    // com `concat!` para este fonte não se contar a si próprio.
+
+    const LT: &str = concat!("clippy::disallowed", "_types");
+    const LM: &str = concat!("clippy::disallowed", "_methods");
+    const AGULHAS: [&str; 4] =
+        [concat!("disallowed", "_types"), concat!("disallowed", "_methods"), concat!("clippy", "::style"), concat!("clippy", "::all")];
+
+    /// (ficheiro, forma, item) — o item só nos `expect`, que cedem num item e só nele.
+    const CENSO_AUTORIZADO: [(&str, &str, &str); 67] = [
+        // led-daemon-bin: os pontos autorizados (accept v4 §1)
+        ("led-daemon-bin/src/output.rs", "expect-TM", "pub fn open"),
+        ("led-daemon-bin/src/preflight.rs", "expect-M", "fn probe"),
+        ("led-daemon-bin/src/bin/lumyx-hwcheck.rs", "expect-TM", "fn medir_artpoll"),
+        ("led-daemon-bin/src/bin/lumyx-hwcheck.rs", "expect-TM", "fn ler_json_info"),
+        // led-daemon-bin: as raízes e o «forbid onde der»
+        ("led-daemon-bin/src/lib.rs", "deny-raiz", ""),
+        ("led-daemon-bin/src/lib.rs", "allow-testes-da-lib", ""),
+        ("led-daemon-bin/src/bin/lumyx-hwcheck.rs", "deny-raiz", ""),
+        ("led-daemon-bin/src/main.rs", "forbid", ""),
+        ("led-daemon-bin/src/bin/ledctl.rs", "forbid", ""),
+        ("led-daemon-bin/src/hwcheck.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/inventory.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/journal.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/json.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/limits.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/loader.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/pacer.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/proto.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/run.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/server.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/source.rs", "forbid-fora-dos-testes", ""),
+        ("led-daemon-bin/src/stage.rs", "forbid-fora-dos-testes", ""),
+        // led-daemon-bin: testes de integração (recetores em loopback)
+        ("led-daemon-bin/tests/blackout.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/calibration_path.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/custo_do_fanout.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/custo_do_on_tick.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/discovery.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/e2e_output.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/estado_por_alvo.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/no_alloc_canal.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/pipeline.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/profile_validation.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/refresh_rate.rs", "allow-ficheiro-de-teste", ""),
+        // TD-040 adenda 4 (A1): usa a sonda injetada (`com_comandos`), que é `disallowed-methods` no daemon
+        ("led-daemon-bin/tests/sonda_de_rede.rs", "allow-ficheiro-de-teste", ""),
+        // TD-040 adenda 4 (P-a): o teste negativo — prova injetada num artefacto de produção
+        ("led-daemon-bin/tests/prova_injetada_recusada.rs", "allow-ficheiro-de-teste", ""),
+        ("led-daemon-bin/tests/wled_driver.rs", "allow-ficheiro-de-teste", ""),
+        // led-protocols: cada primitiva no sítio onde guarda, abre ou usa o socket
+        ("led-protocols/src/artnet.rs", "expect-TM", "pub fn poll_conflicts"),
+        ("led-protocols/src/artnet.rs", "expect-TM", "pub fn discover_controllers"),
+        ("led-protocols/src/artnet.rs", "expect-T", "pub struct ArtNetDevice"),
+        ("led-protocols/src/artnet.rs", "expect-M", "fn send_physical"),
+        ("led-protocols/src/bind.rs", "expect-TM", "pub fn bind_sender"),
+        ("led-protocols/src/ddp.rs", "expect-T", "pub struct DdpDevice"),
+        ("led-protocols/src/ddp.rs", "expect-M", "pub fn bound"),
+        ("led-protocols/src/ddp.rs", "expect-M", "pub fn send_pixels"),
+        ("led-protocols/src/device.rs", "expect-T", "pub struct SacnDevice"),
+        ("led-protocols/src/device.rs", "expect-T", "fn build"),
+        ("led-protocols/src/device.rs", "expect-M", "fn send_physical"),
+        ("led-protocols/src/router.rs", "expect-T", "pub struct SacnBackend"),
+        ("led-protocols/src/router.rs", "expect-TM", "pub fn new"),
+        ("led-protocols/src/router.rs", "expect-M", "fn send_universe"),
+        ("led-protocols/src/router.rs", "expect-T", "pub struct DdpBackend"),
+        ("led-protocols/src/router.rs", "expect-TM", "pub fn with_channels"),
+        ("led-protocols/src/router.rs", "expect-M", "fn send_universe"),
+        ("led-protocols/src/sender.rs", "expect-T", "use tokio::net::UdpSocket;"),
+        ("led-protocols/src/sender.rs", "expect-T", "pub struct UniverseState"),
+        ("led-protocols/src/sender.rs", "expect-TM", "pub async fn add_universe"),
+        ("led-protocols/src/sender.rs", "expect-M", "async fn universe_task"),
+        // led-protocols: as raízes, os módulos sem socket e os testes de integração
+        ("led-protocols/src/lib.rs", "deny-raiz", ""),
+        ("led-protocols/src/lib.rs", "allow-testes-da-lib", ""),
+        ("led-protocols/src/heartbeat.rs", "forbid-fora-dos-testes", ""),
+        ("led-protocols/src/packet.rs", "forbid-fora-dos-testes", ""),
+        ("led-protocols/src/pool.rs", "forbid-fora-dos-testes", ""),
+        ("led-protocols/tests/artnet_conflict.rs", "allow-ficheiro-de-teste", ""),
+        ("led-protocols/tests/bind_source.rs", "allow-ficheiro-de-teste", ""),
+        ("led-protocols/tests/no_alloc.rs", "allow-ficheiro-de-teste", ""),
+        ("led-protocols/tests/parallel_send.rs", "allow-ficheiro-de-teste", ""),
+        ("led-protocols/tests/sacn_multicast.rs", "allow-ficheiro-de-teste", ""),
+        ("led-protocols/tests/sacn_wire.rs", "allow-ficheiro-de-teste", ""),
+    ];
+
+    /// Todos os ficheiros dos dois crates (nome relativo a `crates/`, texto se for `.rs`).
+    fn ficheiros_dos_crates() -> Vec<(String, Option<String>)> {
+        fn andar(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() { andar(&p, out) } else { out.push(p) }
+            }
+        }
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut ps = Vec::new();
+        for c in ["led-daemon-bin", "led-protocols"] { andar(&crates.join(c), &mut ps) }
+        ps.sort();
+        ps.iter()
+            .map(|p| {
+                let nome = p.strip_prefix(&crates).unwrap().to_string_lossy().replace('\\', "/");
+                let texto = p.extension().is_some_and(|x| x == "rs").then(|| std::fs::read_to_string(p).unwrap());
+                (nome, texto)
+            })
+            .collect()
+    }
+
+    /// Cada linha (fora de comentários `//`) que nomeie os lints, ou um grupo que os contém, classificada.
+    /// Uma forma fora das cinco raízes e dos `#[expect(…, reason = "TD-040: …")]` é «OUTRO» — inclusive um
+    /// atributo partido por linhas, um `allow` num item, um `cfg_attr` diferente.
+    fn censo(ficheiros: &[(String, String)]) -> Vec<(String, &'static str, String)> {
+        let raizes = [
+            (format!("#![deny({LT}, {LM})]"), "deny-raiz"),
+            (format!("#![cfg_attr(test, allow({LT}, {LM}))]"), "allow-testes-da-lib"),
+            (format!("#![cfg_attr(not(test), forbid({LT}, {LM}))]"), "forbid-fora-dos-testes"),
+            (format!("#![forbid({LT}, {LM})]"), "forbid"),
+            (format!("#![allow({LT}, {LM})]"), "allow-ficheiro-de-teste"),
+        ];
+        let expects = [(format!("{LT}, {LM}"), "expect-TM"), (LT.to_string(), "expect-T"), (LM.to_string(), "expect-M")];
+        let mut out = Vec::new();
+        for (nome, texto) in ficheiros {
+            let linhas: Vec<&str> = texto.lines().collect();
+            for (i, l) in linhas.iter().enumerate() {
+                let s = l.trim();
+                if s.starts_with("//") || !(AGULHAS.iter().any(|a| s.contains(a)) || (s.starts_with('#') && s.contains("warnings"))) {
+                    continue;
+                }
+                let expect = s
+                    .strip_prefix("#[expect(")
+                    .and_then(|r| r.split_once(", reason = \"TD-040: "))
+                    .filter(|(_, fim)| fim.ends_with("\")]"))
+                    .and_then(|(lints, _)| expects.iter().find(|(e, _)| e == lints));
+                let (forma, item) = if let Some((_, f)) = raizes.iter().find(|(r, _)| r == s) {
+                    (*f, String::new())
+                } else if let Some((_, f)) = expect {
+                    let item = linhas[i + 1..].iter().map(|l| l.trim()).find(|l| !l.starts_with('#') && !l.starts_with("//")).unwrap_or("");
+                    (*f, item.split(['(', '{', '<']).next().unwrap().trim().to_string())
+                } else {
+                    ("OUTRO", s.to_string())
+                };
+                out.push((nome.clone(), forma, item));
+            }
+        }
+        out.sort();
+        out
+    }
+
+    fn verificar_censo(ficheiros: &[(String, String)]) {
+        let mut falta: Vec<(String, &str, String)> =
+            CENSO_AUTORIZADO.iter().map(|(f, t, i)| (f.to_string(), *t, i.to_string())).collect();
+        let mut a_mais = Vec::new();
+        for v in censo(ficheiros) {
+            match falta.iter().position(|e| *e == v) {
+                Some(k) => { falta.remove(k); }
+                None => a_mais.push(v),
+            }
+        }
+        assert!(a_mais.is_empty() && falta.is_empty(), "o lint cede fora do autorizado.\na mais: {a_mais:#?}\nem falta: {falta:#?}");
+    }
+
+    /// Nenhum fonte fora do `src/**/*.rs` e do `tests/*.rs` que o censo lê: sem `build.rs`, `include!` nem `#[path]`.
+    fn verificar_fontes(ficheiros: &[(String, Option<String>)]) {
+        for (nome, texto) in ficheiros {
+            assert!(!nome.ends_with("/build.rs"), "build.rs em {nome}");
+            assert!(!nome.ends_with(".clippy.toml"), "um .clippy.toml sobrepõe-se ao clippy.toml: {nome}");
+            if nome.ends_with("Cargo.toml") {
+                let t = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(nome)).unwrap();
+                assert!(!t.contains("[lints"), "níveis de lint no {nome}");
+            }
+            for (i, l) in texto.iter().flat_map(|t| t.lines()).enumerate() {
+                let s = l.trim();
+                for agulha in [concat!("include", "!("), concat!("#[pa", "th"), concat!("#![pa", "th")] {
+                    assert!(s.starts_with("//") || !s.contains(agulha), "{nome}:{}: {agulha}", i + 1);
+                }
+            }
+        }
+    }
+
+    /// Os caminhos de cada lista de um clippy.toml: (disallowed-types, disallowed-methods).
+    fn listas_do_clippy_toml(texto: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+        let (tipos, metodos) = texto.split_once("\ndisallowed-methods").expect("clippy.toml sem disallowed-methods");
+        let caminhos = |s: &str| -> BTreeSet<String> {
+            s.lines()
+                .filter(|l| !l.trim_start().starts_with('#'))
+                .filter_map(|l| l.split_once("path = \"").map(|(_, r)| r.split('"').next().unwrap().to_string()))
+                .collect()
+        };
+        for l in texto.lines().filter(|l| l.contains("allow-invalid")) {
+            assert!(l.contains("\"tokio::") || l.contains("\"socket2::"), "allow-invalid esconde um caminho errado: {l}");
+        }
+        (caminhos(tipos), caminhos(metodos))
+    }
+
+    /// A API das primitivas derivadas que o clippy.toml do daemon tem de nomear: os tipos, as fns livres e as fns
+    /// associadas sem `self` dos `impl` inerentes — é pelo construtor que um alias `pub type X = T` é apanhado.
+    /// Devolve (é tipo?, sufixo do caminho).
+    fn api_das_primitivas(itens: &[syn::Item], nomes: &BTreeSet<String>, out: &mut BTreeSet<(bool, String)>) {
+        let publico = |vis: &syn::Visibility| matches!(vis, syn::Visibility::Public(_));
+        for it in itens {
+            match it {
+                syn::Item::Struct(s) if nomes.contains(&s.ident.to_string()) && !e_cfg_test(&s.attrs) => { out.insert((true, s.ident.to_string())); }
+                syn::Item::Enum(e) if nomes.contains(&e.ident.to_string()) && !e_cfg_test(&e.attrs) => { out.insert((true, e.ident.to_string())); }
+                syn::Item::Trait(t) if nomes.contains(&t.ident.to_string()) && !e_cfg_test(&t.attrs) => { out.insert((true, t.ident.to_string())); }
+                syn::Item::Fn(f) if nomes.contains(&f.sig.ident.to_string()) && publico(&f.vis) && !e_cfg_test(&f.attrs) => {
+                    out.insert((false, f.sig.ident.to_string()));
+                }
+                syn::Item::Impl(i) if i.trait_.is_none() && !e_cfg_test(&i.attrs) => {
+                    let syn::Type::Path(p) = &*i.self_ty else { continue };
+                    let tipo = p.path.segments.last().unwrap().ident.to_string();
+                    if !nomes.contains(&tipo) { continue }
+                    for ii in &i.items {
+                        if let syn::ImplItem::Fn(f) = ii {
+                            if publico(&f.vis) && f.sig.receiver().is_none() { out.insert((false, format!("{tipo}::{}", f.sig.ident))); }
+                        }
+                    }
+                }
+                syn::Item::Mod(m) if !e_cfg_test(&m.attrs) => {
+                    if let Some((_, dentro)) = &m.content { api_das_primitivas(dentro, nomes, out) }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// O clippy.toml do daemon nomeia os sockets do sistema e TODA a API derivada; o do led-protocols, os sockets.
+    fn verificar_clippy_toml(daemon: &str, protocolos: &str, exigida: &[(&str, BTreeSet<(bool, String)>)]) {
+        let (dt, dm) = listas_do_clippy_toml(daemon);
+        let (pt, pm) = listas_do_clippy_toml(protocolos);
+        let sockets_t = ["std::net::UdpSocket", "std::net::TcpStream", "std::net::TcpListener", "socket2::Socket"];
+        let sockets_m = [
+            "std::net::UdpSocket::bind", "std::net::UdpSocket::connect", "std::net::UdpSocket::send", "std::net::UdpSocket::send_to",
+            "std::net::TcpStream::connect", "std::net::TcpStream::connect_timeout", "std::net::TcpListener::bind",
+        ];
+        for (lista, t, m) in [("daemon", &dt, &dm), ("led-protocols", &pt, &pm)] {
+            for s in sockets_t { assert!(t.contains(s), "clippy.toml do {lista} sem o tipo {s}") }
+            for s in sockets_m { assert!(m.contains(s), "clippy.toml do {lista} sem o método {s}") }
+        }
+        // TD-040 adenda 4 (A1): os construtores da sonda injetada
+        for s in ["led_hal::WifiBlockGuard::com_sysfs", "led_hal::WifiBlockGuard::com_comandos", "led_hal::WifiBlockGuard::nao_suportada"] {
+            assert!(dm.contains(s), "clippy.toml do daemon sem o método {s} (sonda injetada)")
+        }
+        let s = "tokio::net::UdpSocket";
+        assert!(pt.contains(s), "clippy.toml do led-protocols sem o tipo {s}");
+        for s in ["tokio::net::UdpSocket::bind", "tokio::net::UdpSocket::send_to"] {
+            assert!(pm.contains(s), "clippy.toml do led-protocols sem o método {s}")
+        }
+        for (crate_, api) in exigida {
+            assert!(!api.is_empty(), "premissa: API derivada do {crate_}");
+            for (e_tipo, sufixo) in api {
+                let lista = if *e_tipo { &dt } else { &dm };
+                assert!(
+                    lista.iter().any(|c| c.starts_with(&format!("{crate_}::")) && c.ends_with(&format!("::{sufixo}"))),
+                    "a primitiva {crate_}::…::{sufixo} não está no clippy.toml do daemon ({})",
+                    if *e_tipo { "disallowed-types" } else { "disallowed-methods" }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn os_lints_de_saida_so_cedem_nos_pontos_autorizados() {
+        let todos = ficheiros_dos_crates();
+        let rs: Vec<(String, String)> = todos.iter().filter_map(|(n, t)| t.clone().map(|t| (n.clone(), t))).collect();
+        assert!(rs.len() >= 50, "premissa: leu os dois crates ({})", rs.len());
+        verificar_censo(&rs);
+        verificar_fontes(&todos);
+
+        // A API derivada pelo estrutural (por crate) — o clippy.toml tem de a conter toda.
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let sementes: BTreeSet<String> = SEMENTES.iter().map(|s| s.to_string()).collect();
+        let protocolos: Vec<syn::File> = fontes(&crates.join("led-protocols/src"), &[]).into_iter().map(|(_, f)| f).collect();
+        let prim_p = derivar_de(&protocolos, &sementes);
+        let player: Vec<syn::File> = fontes(&crates.join("led-player/src"), &["main.rs"]).into_iter().map(|(_, f)| f).collect();
+        let prim_l = derivar_de(&player, &sementes.union(&prim_p).cloned().collect());
+        let mut api_p = BTreeSet::new();
+        for f in &protocolos { api_das_primitivas(&f.items, &prim_p, &mut api_p) }
+        let mut api_l = BTreeSet::new();
+        for f in &player { api_das_primitivas(&f.items, &prim_l, &mut api_l) }
+        eprintln!("API exigida: led_protocols {api_p:?} · led_player {api_l:?}");
+        for (e_tipo, s) in [(false, "ArtNetDevice::unicast"), (false, "DdpBackend::new"), (false, "poll_conflicts"), (true, "ProtocolBackend")] {
+            assert!(api_p.contains(&(e_tipo, s.to_string())), "piso: a API derivada não tem {s}");
+        }
+        assert!(api_l.contains(&(false, "DdpOutput::with_limits".to_string())), "piso: a API derivada não tem DdpOutput::with_limits");
+        let ler = |c: &str| std::fs::read_to_string(crates.join(c).join("clippy.toml")).unwrap();
+        let (daemon, prot) = (ler("led-daemon-bin"), ler("led-protocols"));
+        let exigida = [("led_protocols", api_p), ("led_player", api_l)];
+        verificar_clippy_toml(&daemon, &prot, &exigida);
+
+        // controlo negativo (KB-012): cada detetor reprova a sua isca
+        let com = |nome: &str, texto: String| {
+            let mut v = rs.clone();
+            v.push((nome.to_string(), texto));
+            v
+        };
+        for (nome, isca) in [
+            ("led-daemon-bin/src/run.rs", format!("#[allow({LM})]\nfn apagar_o_rig() {{}}")),
+            ("led-daemon-bin/src/run.rs", format!("#[expect({LT}, {LM}, reason = \"TD-040: blackout\")]\nfn apagar_o_rig() {{}}")),
+            ("led-daemon-bin/src/output.rs", format!("#[expect({LT}, {LM}, reason = \"TD-040: outro\")]\npub fn open_sem_prova() {{}}")),
+            ("led-daemon-bin/src/run.rs", format!("#[allow({})]\nfn f() {{}}", AGULHAS[2])),
+            ("led-daemon-bin/src/run.rs", format!("#![allow({})]", AGULHAS[3])),
+            ("led-daemon-bin/src/run.rs", "#![allow(warnings)]".to_string()),
+            ("led-daemon-bin/src/run.rs", format!("#[allow(\n    {LM}\n)]\nfn f() {{}}")),
+            ("led-daemon-bin/src/run.rs", format!("#![cfg_attr(not(windows), allow({LT}, {LM}))]")),
+            ("led-protocols/src/apagador.rs", format!("#[expect({LT}, reason = \"TD-040: apagador\")]\npub struct Apagador")),
+            ("led-protocols/src/apagador.rs", format!("#![allow({LT}, {LM})]")),
+        ] {
+            let v = com(nome, isca.clone());
+            assert!(std::panic::catch_unwind(|| verificar_censo(&v)).is_err(), "não visto: {nome}: {isca}");
+        }
+        // ... e um autorizado em falta também reprova (o `expect` do open apagado)
+        let sem_open: Vec<(String, String)> = rs
+            .iter()
+            .map(|(n, t)| (n.clone(), if n.ends_with("src/output.rs") { t.replacen("#[expect(", "#[cfg(any())] #[expect(", 1) } else { t.clone() }))
+            .collect();
+        assert!(std::panic::catch_unwind(|| verificar_censo(&sem_open)).is_err(), "expect do open em falta não visto");
+        for isca in [concat!("include", "!(\"x.txt\");"), concat!("#[pa", "th = \"../../fora.rs\"] mod fora;")] {
+            let v = vec![("led-daemon-bin/src/run.rs".to_string(), Some(isca.to_string()))];
+            assert!(std::panic::catch_unwind(|| verificar_fontes(&v)).is_err(), "não visto: {isca}");
+        }
+        let v = vec![("led-daemon-bin/build.rs".to_string(), Some(String::new()))];
+        assert!(std::panic::catch_unwind(|| verificar_fontes(&v)).is_err(), "build.rs não visto");
+        // o clippy.toml: uma primitiva apagada, um construtor apagado, um allow-invalid numa primitiva
+        for (de, para) in [
+            ("{ path = \"led_protocols::DdpBackend\", reason = \"TD-040: primitiva de saída\" },", ""),
+            ("{ path = \"led_protocols::ArtNetDevice::unicast\", reason = \"TD-040: primitiva de saída\" },", ""),
+            ("{ path = \"led_player::DdpOutput::with_limits\", reason = \"TD-040: primitiva de saída\" },", ""),
+            ("{ path = \"std::net::UdpSocket::send_to\", reason = \"TD-040: socket\" },", ""),
+            ("{ path = \"led_hal::WifiBlockGuard::com_comandos\", reason = \"TD-040: sonda injetada só nos testes\" },", ""),
+            (
+                "{ path = \"led_protocols::SacnDevice\", reason = \"TD-040: primitiva de saída\" },",
+                "{ path = \"led_protocols::SacnDevice\", reason = \"TD-040: primitiva de saída\", allow-invalid = true },",
+            ),
+        ] {
+            assert_eq!(daemon.matches(de).count(), 1, "âncora do controlo negativo: {de}");
+            let mutado = daemon.replace(de, para);
+            assert!(std::panic::catch_unwind(|| verificar_clippy_toml(&mutado, &prot, &exigida)).is_err(), "clippy.toml mutado não visto: {de}");
+        }
+    }
+
+    // ── TD-040, accept v4 adenda 1 §2: a exceção à regra «só loopback» é só o sonda_de_rede.rs ─────────────
+    //
+    // Testemunhas e testes só enviam para loopback, com um recetor local (proprietário, 2026-12-05). A exceção
+    // declarada é o sonda_de_rede.rs, cujos testes têm de consultar a guarda (com alvos em loopback a prova sai como
+    // `SoLoopback`, sem consulta) e usam TEST-NET-1 (RFC 5737). O gate deteta o LITERAL, não o envio: outras gamas
+    // não são cobertas. O prefixo monta-se com `concat!` para este fonte não se contar a si próprio.
+
+    const TEST_NET_1: &str = concat!("192.0.2", ".");
+    // TD-040 adenda 4 (P-a), decisão do proprietário de 2026-12-07: os 7 testes que, pela lib, abrem saídas de rede com
+    // uma sonda injetada passaram para um módulo UNITÁRIO (fora de `cfg(test)` a prova injetada é recusada). O conjunto
+    // exato passa a ter os dois ficheiros.
+    const EXCECAO_SO_LOOPBACK: [&str; 2] =
+        ["crates/led-daemon-bin/tests/sonda_de_rede.rs", "crates/led-daemon-bin/src/testes_sonda_de_rede.rs"];
+
+    /// Os fontes `.rs` do workspace (fora de target/, .git/ e node_modules/) que contêm um endereço TEST-NET-1.
+    fn com_test_net_1(ficheiros: &[(String, String)]) -> BTreeSet<String> {
+        ficheiros.iter().filter(|(_, t)| t.contains(TEST_NET_1)).map(|(n, _)| n.clone()).collect()
+    }
+
+    fn verificar_excecao(ficheiros: &[(String, String)]) {
+        let vistos = com_test_net_1(ficheiros);
+        let esperado: BTreeSet<String> = EXCECAO_SO_LOOPBACK.iter().map(|s| s.to_string()).collect();
+        assert_eq!(vistos, esperado, "TEST-NET-1 fora da exceção declarada à regra «só loopback»");
+    }
+
+    /// Os fontes `.rs` do workspace (fora de target/, .git/ e node_modules/), com o caminho relativo à raiz.
+    fn fontes_rs_do_workspace() -> Vec<(String, String)> {
+        fn andar(raiz: &std::path::Path, d: &std::path::Path, out: &mut Vec<(String, String)>) {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                let nome = p.file_name().unwrap().to_string_lossy().to_string();
+                if p.is_dir() {
+                    if !["target", ".git", "node_modules"].contains(&nome.as_str()) { andar(raiz, &p, out) }
+                } else if nome.ends_with(".rs") {
+                    let rel = p.strip_prefix(raiz).unwrap().to_string_lossy().replace('\\', "/");
+                    out.push((rel, std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n")));
+                }
+            }
+        }
+        let raiz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut fontes = Vec::new();
+        andar(&raiz, &raiz, &mut fontes);
+        assert!(fontes.len() >= 200, "premissa: leu o workspace ({})", fontes.len());
+        fontes
+    }
+
+    #[test]
+    fn so_o_sonda_de_rede_usa_test_net_1() {
+        let fontes = fontes_rs_do_workspace();
+        for f in EXCECAO_SO_LOOPBACK {
+            assert!(fontes.iter().any(|(n, _)| n == f), "premissa: viu o {f}");
+        }
+        verificar_excecao(&fontes);
+
+        // controlo negativo (KB-012): um 2.º ficheiro com TEST-NET-1, ou a exceção sem ele, reprova
+        let mut mais = fontes.clone();
+        mais.push(("crates/led-daemon-bin/tests/e2e_output.rs".into(), format!("const A: &str = \"{TEST_NET_1}10:4048\";")));
+        assert!(std::panic::catch_unwind(|| verificar_excecao(&mais)).is_err(), "um 2.º ficheiro com TEST-NET-1 não visto");
+        for f in EXCECAO_SO_LOOPBACK {
+            let sem: Vec<(String, String)> = fontes.iter().filter(|(n, _)| n != f).cloned().collect();
+            assert!(std::panic::catch_unwind(|| verificar_excecao(&sem)).is_err(), "a exceção sem TEST-NET-1 em {f} não vista");
+        }
+    }
+
+    // ── TD-040 adenda 5 (P-b): TEST-NET-2/3 só em código de teste, num conjunto exato de ficheiros ─────────
+    //
+    // A ronda G2 sobre a8b05c3 notou que a regra «só loopback» (accept-v4, adenda 1) só fixava TEST-NET-1, e que o A2 e o
+    // teste de integração da recusa usam 198.51.100.0/24 e 203.0.113.0/24: com o código certo nunca chegam a um socket
+    // (são alvos que a prova tem de RECUSAR), mas com um mutante (A2o) fez-se connect a 198.51.100.10. Decisão do
+    // proprietário (adenda 5): exceção declarada, por conjunto exato, e o literal nunca em código de produção. Os dois
+    // usos anteriores ao TD-040 (led-protocols/bind.rs e led-player) são endereços de BIND que têm de falhar.
+    const TEST_NET_2: &str = concat!("198.51.100", ".");
+    const TEST_NET_3: &str = concat!("203.0.113", ".");
+    const EXCECAO_TEST_NET_2_3: [&str; 5] = [
+        "crates/led-daemon-bin/src/output.rs",
+        "crates/led-daemon-bin/tests/prova_injetada_recusada.rs",
+        "crates/led-hal/src/saida_autorizada.rs",
+        "crates/led-protocols/src/bind.rs",
+        "crates/led-player/src/lib.rs",
+    ];
+
+    /// Literais de string com TEST-NET-2/3 FORA de módulos `#[cfg(test)]` (só para ficheiros de src/).
+    fn test_net_2_3_em_producao(fonte: &str) -> Vec<String> {
+        use syn::visit::Visit;
+        struct V(Vec<String>);
+        impl<'ast> Visit<'ast> for V {
+            fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+                let teste = m.attrs.iter().any(|a| {
+                    let t = a.meta.to_token_stream().to_string();
+                    a.path().is_ident("cfg") && (t == "cfg (test)" || t.starts_with("cfg (all (test ,"))
+                });
+                if !teste { syn::visit::visit_item_mod(self, m) }
+            }
+            fn visit_lit_str(&mut self, l: &'ast syn::LitStr) {
+                let v = l.value();
+                if v.contains(TEST_NET_2) || v.contains(TEST_NET_3) { self.0.push(v) }
+            }
+            fn visit_macro(&mut self, m: &'ast syn::Macro) {
+                let t = m.tokens.to_string();
+                if t.contains(TEST_NET_2) || t.contains(TEST_NET_3) { self.0.push(t) }
+            }
+        }
+        let mut v = V(vec![]);
+        v.visit_file(&syn::parse_file(fonte).expect("parse"));
+        v.0
+    }
+
+    fn verificar_test_net_2_3(ficheiros: &[(String, String)]) {
+        let vistos: BTreeSet<String> = ficheiros.iter()
+            .filter(|(_, t)| t.contains(TEST_NET_2) || t.contains(TEST_NET_3)).map(|(n, _)| n.clone()).collect();
+        let esperado: BTreeSet<String> = EXCECAO_TEST_NET_2_3.iter().map(|s| s.to_string()).collect();
+        assert_eq!(vistos, esperado, "TEST-NET-2/3 fora da exceção declarada (adenda 5)");
+        for (n, t) in ficheiros {
+            if n.contains("/src/") && vistos.contains(n) {
+                let achados = test_net_2_3_em_producao(t);
+                assert!(achados.is_empty(), "{n}: TEST-NET-2/3 em código de produção: {achados:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_net_2_e_3_so_em_testes_e_no_conjunto_declarado() {
+        let fontes = fontes_rs_do_workspace();
+        for f in EXCECAO_TEST_NET_2_3 {
+            assert!(fontes.iter().any(|(n, _)| n == f), "premissa: viu o {f}");
+        }
+        verificar_test_net_2_3(&fontes);
+        // KB-012: um ficheiro novo com TEST-NET-2; o literal fora do mod tests de um ficheiro da exceção; num macro.
+        let mut mais = fontes.clone();
+        mais.push(("crates/led-daemon-bin/tests/e2e_output.rs".into(), format!("const A: &str = \"{TEST_NET_2}10:4048\";")));
+        assert!(std::panic::catch_unwind(|| verificar_test_net_2_3(&mais)).is_err(), "um ficheiro novo com TEST-NET-2 não visto");
+        for isca in [format!("pub const ALVO: &str = \"{TEST_NET_3}7:4048\";"), format!("pub fn alvo() -> String {{ format!(\"{TEST_NET_2}{{}}\", 10) }}")] {
+            let prod: Vec<(String, String)> = fontes.iter().map(|(n, t)| {
+                if n == "crates/led-player/src/lib.rs" { (n.clone(), format!("{isca}\n{t}")) } else { (n.clone(), t.clone()) }
+            }).collect();
+            assert!(std::panic::catch_unwind(|| verificar_test_net_2_3(&prod)).is_err(), "TEST-NET em produção não visto: {isca}");
+        }
+    }
+
+    // ── TD-040 adenda 4 (P-a), CN-T2: os 7 testes movidos não podem sair da compilação em silêncio ───────────
+    //
+    // Um ficheiro em src/ sem o `mod` no lib.rs não é compilado: os 7 testes desapareciam e a suite ficava verde
+    // (CN-T2, sandbox 2026-12-07: 130 → 123 testes, exit 0). O lib.rs tem de declarar o módulo com o cfg exato, e o
+    // ficheiro tem de ter os 7 `#[test]` com os nomes do accept.
+
+    const TESTES_MOVIDOS: [&str; 7] = [
+        "dois_loads_ipc_com_override_deixam_dois_eventos_no_journal",
+        "arranque_com_override_regista_o_evento",
+        "o_load_ipc_escreve_todas_as_notices_do_pre_voo_no_formato_exato",
+        "flag_com_sonda_ok_deixa_o_aviso_sem_efeito_no_journal_nos_dois_caminhos",
+        "o_efeito_no_cli_e_no_ipc_segue_a_tabela_com_textos_e_nomes_reais",
+        "cada_load_decide_com_o_resultado_da_sua_propria_sonda",
+        "o_rig_de_5_alvos_pelo_cli_e_pelo_ipc",
+    ];
+
+    // TD-040 adenda 5 (P-b): a ronda G2 sobre a8b05c3 achou A6a — `#[cfg_attr(test, cfg(any()))]` antes do
+    // `#[cfg(all(test, unix))] mod testes_sonda_de_rede;` tirava os 7 testes da compilação com tudo verde (este estrutural
+    // só lia os atributos `cfg`). Agora os atributos (fora de `doc`) têm de ser EXATAMENTE os aceites: na declaração do
+    // módulo, no topo do ficheiro e em cada teste. O censo de nomes do script td040 (secção D) confirma-o em execução.
+    fn atributos(attrs: &[syn::Attribute]) -> Vec<String> {
+        attrs.iter().filter(|a| !a.path().is_ident("doc")).map(|a| a.to_token_stream().to_string()).collect()
+    }
+
+    fn verificar_modulo_movido(lib: &str, modulo: &str) {
+        let lib = syn::parse_file(lib).expect("lib.rs parse");
+        let decl: Vec<Vec<String>> = lib.items.iter().filter_map(|it| match it {
+            syn::Item::Mod(m) if m.ident == "testes_sonda_de_rede" => {
+                assert!(m.content.is_none(), "o módulo é o ficheiro src/testes_sonda_de_rede.rs");
+                Some(atributos(&m.attrs))
+            }
+            _ => None,
+        }).collect();
+        assert_eq!(decl, vec![vec!["# [cfg (all (test , unix))]".to_string()]],
+            "lib.rs: exatamente `#[cfg(all(test, unix))] mod testes_sonda_de_rede;` (A6a)");
+        let f = syn::parse_file(modulo).expect("testes_sonda_de_rede.rs parse");
+        assert_eq!(atributos(&f.attrs), vec!["# ! [cfg (all (test , unix))]".to_string()], "o topo do ficheiro: só `#![cfg(all(test, unix))]`");
+        let mut testes = BTreeSet::new();
+        for it in &f.items {
+            if let syn::Item::Fn(func) = it {
+                if func.attrs.iter().any(|a| a.path().is_ident("test")) {
+                    assert_eq!(atributos(&func.attrs), vec!["# [test]".to_string()], "{}: só `#[test]`", func.sig.ident);
+                    testes.insert(func.sig.ident.to_string());
+                }
+            }
+        }
+        let esperado: BTreeSet<String> = TESTES_MOVIDOS.iter().map(|s| s.to_string()).collect();
+        assert_eq!(testes, esperado, "os 7 testes movidos (accept v4 adenda 4)");
+    }
+
+    #[test]
+    fn os_7_testes_movidos_estao_declarados_e_compilados() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        // CRLF → LF: no runner Windows o checkout traz `\r\n` e as iscas abaixo são escritas com `\n` (run 48044995298).
+        let lib = std::fs::read_to_string(base.join("lib.rs")).unwrap().replace("\r\n", "\n");
+        let modulo = std::fs::read_to_string(base.join("testes_sonda_de_rede.rs")).unwrap().replace("\r\n", "\n");
+        verificar_modulo_movido(&lib, &modulo);
+        // controlos negativos (KB-012): sem o mod, com outro cfg, um #[test] a menos
+        let sem_mod = lib.replace("mod testes_sonda_de_rede;", "");
+        let outro_cfg = lib.replace("#[cfg(all(test, unix))]\nmod testes_sonda_de_rede;", "#[cfg(all(test, windows))]\nmod testes_sonda_de_rede;");
+        let um_a_menos = modulo.replacen("#[test]", "", 1);
+        // adenda 5: A6a e as variantes de atributo extra
+        let a6a = lib.replace("#[cfg(all(test, unix))]\nmod testes_sonda_de_rede;", "#[cfg_attr(test, cfg(any()))]\n#[cfg(all(test, unix))]\nmod testes_sonda_de_rede;");
+        // o atributo `path` monta-se com concat! para o censo dos lints (que proíbe `#[path` no fonte) não o contar.
+        let path = lib.replace("#[cfg(all(test, unix))]\nmod testes_sonda_de_rede;", concat!("#[cfg(all(test, unix))]\n#[", "path = \"outro.rs\"]\nmod testes_sonda_de_rede;"));
+        let topo = modulo.replacen("#![cfg(all(test, unix))]", "#![cfg(all(test, unix))]\n#![cfg_attr(test, cfg(any()))]", 1);
+        let ignore = modulo.replacen("#[test]", "#[test]\n#[ignore]", 1);
+        let cfg_teste = modulo.replacen("#[test]", "#[test]\n#[cfg(any())]", 1);
+        for (isca, original) in [(&outro_cfg, &lib), (&a6a, &lib), (&path, &lib), (&topo, &modulo), (&ignore, &modulo), (&cfg_teste, &modulo)] {
+            assert_ne!(isca, original, "premissa: a isca mudou o ficheiro");
+        }
+        for (nome, l, m) in [("sem mod", &sem_mod, &modulo), ("outro cfg", &outro_cfg, &modulo), ("um #[test] a menos", &lib, &um_a_menos),
+                             ("A6a cfg_attr", &a6a, &modulo), ("atributo path", &path, &modulo), ("cfg_attr no topo", &lib, &topo),
+                             ("#[ignore]", &lib, &ignore), ("#[cfg(any())] num teste", &lib, &cfg_teste)] {
+            let (l, m) = (l.clone(), m.clone());
+            assert!(std::panic::catch_unwind(move || verificar_modulo_movido(&l, &m)).is_err(), "não visto: {nome}");
         }
     }
 }

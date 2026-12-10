@@ -28,6 +28,7 @@ struct SacnState {
     frames_sent: u64,
 }
 
+#[expect(clippy::disallowed_types, reason = "TD-040: a primitiva SacnDevice guarda o seu socket")]
 pub struct SacnDevice {
     id: DeviceId,
     socket: UdpSocket,
@@ -100,6 +101,7 @@ impl SacnDevice {
         Ok(Self::build(id, socket, Dest::Multicast, cid, source_name.into()))
     }
 
+    #[expect(clippy::disallowed_types, reason = "TD-040: o construtor comum da primitiva SacnDevice")]
     fn build(id: DeviceId, socket: UdpSocket, dest: Dest, cid: [u8; 16], source_name: String) -> Arc<Self> {
         Arc::new(Self {
             id,
@@ -134,6 +136,7 @@ impl DeviceDriver for SacnDevice {
         self.id
     }
 
+    #[expect(clippy::disallowed_methods, reason = "TD-040: o envio da primitiva SacnDevice")]
     fn send_physical(&self, universes: &[UniverseData]) -> Result<(), OutputError> {
         let mut st = self.state.lock().unwrap();
         let SacnState { seqs, buf, frames_sent } = &mut *st;

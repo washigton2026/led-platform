@@ -66,6 +66,186 @@ entrada, não estrutural; fica aqui. «estrutural, sem ADR» = não promovida no
 
 ---
 
+### 2026-12-06 — TD-040 F11: o tee do passo Test sai da árvore; o script dos canários mostra o porcelain
+
+**Done.**
+- A CI do #79 sobre 43ebc0f (run 47645905282) reprovou o `test (ubuntu-24.04)` no passo novo dos canários, à
+  entrada: o passo Test faz `tee test-output.txt` na raiz, e esse ficheiro solto suja a árvore que a guarda exige
+  limpa. O clippy passou nos 3 SO, com 0 expectations por cumprir. Decisão do proprietário: opção (b), accept v4
+  adenda 3 (sha e7980bc9…0482).
+- ci.yml: o tee escreve em `$RUNNER_TEMP/test-output.txt` (o único passo que o faz, o Test do job `test`).
+- td040_clippy_canarios.sh: imprime o `git status --porcelain` antes de reprovar por árvore suja. A guarda continua
+  sobre a árvore inteira.
+- Controlos: o corpo antigo do passo Test seguido do script reproduz a falha da CI (`?? test-output.txt`). Um ficheiro
+  solto reprova e aparece no porcelain; sem ele o script passa.
+- TD-027 regenerado (ci.yml novo, Miri 5/5).
+
+---
+
+### 2026-12-06 — TD-040 F10: clippy 1.100.1 — os `expect` saem dos `use`; canários do clippy na CI; TD-027 regenerado
+
+**Done.**
+- A CI do #79 (a405548, run 47589864386) reprovou o clippy nos 3 SO: com rustc 1.100.1, os 5 `#[expect]` sobre um
+  `use std::net::{…}` do led-protocols ficaram por cumprir. Decisões do proprietário (2026-12-06) → accept v4 adenda 2
+  (sha 59533868…8027). O local passou ao stable da CI: rustc 1.100.1 (20ddd0171), clippy 0.1.100.
+- Medido no 1.100.1 ANTES de mexer: a sonda (todas as formas disparam; um `use` com chavetas deixou de disparar, um
+  `use` simples continua), P2…P2f vermelhos na linha da mutação, N-cobertura 41/41 e 15/15. Nenhuma forma escapou.
+- Os 6 `expect` sobre `use std::net::{…}` (5 do led-protocols e o do lumyx-hwcheck, que a CI não chegou a ver) saem.
+  Cada uso de socket já está num item com `expect`, por isso não há nenhum `expect` novo nem nenhum `allow`. Censo
+  71 → 65. Segundo defeito do 1.100.1, escondido na CI: `single_element_loop` no próprio gate (um `for` → `let`).
+- Passo «Clippy — canários do TD-040» no job `test` (Linux): `scripts/gates/td040_clippy_canarios.sh` aplica as 7
+  formas e as 2 sentinelas e exige que o clippy reprove cada uma (KB-016, ocorrência 3).
+- TD-027 regenerado (ci.yml novo); evidências do TD-034 e do TD-040 repinadas.
+
+**Invariants verified.** test exit 0, 110 bins, 1275/0/10; clippy -D warnings 0 no host e em x86_64-pc-windows-gnu;
+N-gate NG1–NG4 panicked; Miri audio-core 5/5.
+
+**Pending.**
+- Push pelo proprietário e CI do PR lida job a job (o passo novo só corre em Linux).
+- Avisos `cargo::unused_dependencies` do cargo 1.100 no integration-tests (não fatais; fora do âmbito).
+
+### 2026-12-05 — TD-040 F9: P5 residual, exceção «só loopback», ADR-0005 Emenda 1 aprovada; TD-044 wontfix; KB-016
+
+**Done.**
+- Decisões do proprietário (2026-12-05) → accept v4 adenda 1 (sha 2c7fc831…6c54):
+  - o P5 (um envio a mais dentro do `OutputManager::open`) é residual declarado: fica dentro do ponto de confiança, e
+    output.rs:776 passa a review_required;
+  - os 5 `expect` do led-daemon-bin estão aprovados.
+- Commit de testes:
+  - o required_test do TD-040 passa a só loopback;
+  - os testes de parsing do main.rs passam a 127.0.0.1;
+  - o gate `so_o_sonda_de_rede_usa_test_net_1` fixa que só o `tests/sonda_de_rede.rs` (a exceção declarada) usa
+    TEST-NET-1;
+  - controlo negativo: NX1 e NX2 vermelhos, C0 verde.
+- ADR-0005 Emenda 1 aprovada. Ponto 2: a limitação é feita pelo compilador (lints do clippy + `expect` contados),
+  e output.rs:776 exige revisão do proprietário.
+- TD-044 (wontfix, Low): o net_time e o prometheus do led-hal (accept-v2 §3.3).
+- KB-016: o clippy ignora em silêncio uma entrada inválida do clippy.toml; por isso cada entrada precisa de N-cobertura.
+- As linhas desatualizadas do TD-041 e do TD-043 foram corrigidas.
+
+**Pending.**
+- Push pelo proprietário e CI do PR lida job a job.
+- TD-DRAFT do sACN multicast (na evidência).
+- TD Low do npm audit do console-web (depois).
+
+### 2026-12-05 — TD-040 F8: a fronteira fecha por arquitetura (lints do clippy); TD-043 aberto
+
+**Done.**
+- F7, a ronda final do falsificador sobre 4e028cb, deu FALSE_GREEN com o P2b, DENTRO da classe (a): um
+  `UdpSocket::bind` dentro de `thread_local!{}`, que o estrutural syn não vê. STOP.
+- Decisões do proprietário (2026-12-05) → accept v4 (sha 8ae9e3be…57c3). Os sockets e as primitivas de saída passam
+  a ser `disallowed-types`/`disallowed-methods` do clippy, num `clippy.toml` no led-daemon-bin e no led-protocols:
+  - `deny` nas raízes e `forbid` onde não há ponto autorizado;
+  - um `#[expect]` por ponto autorizado: o `OutputManager::open`, o ArtPoll do pré-voo e, no lumyx-hwcheck, o ArtPoll
+    RTT e o `/json/info`;
+  - um `expect` por item de socket no led-protocols.
+- Gate `os_lints_de_saida_so_cedem_nos_pontos_autorizados`:
+  - censo exato dos atributos de lint (71);
+  - sem build.rs, `include!`, `#[path]` nem `[lints]`;
+  - o clippy.toml contém toda a API derivada pelo syn.
+- Controlos negativos F8, sem nova ronda do falsificador: P2, P2a, P2b, P2c, P2d2, P2e2 e P2f vermelhos no clippy; o
+  P2b também no alvo Windows. N-cobertura: cada entrada do clippy.toml resolve. N-gate: 3/3 vermelhos. C0 verde.
+- As fixações `watched:` das evidências dos TD-021, 023, 029, 034, 036 e 040 voltam a ser calculadas: só mudaram
+  atributos de lint, e os `required_test` passam.
+- TD-043 (open, Medium): nenhum teste observa o fio depois de um load por IPC (K8r/K10r/K11r, FORA da fronteira).
+
+**Invariants verified.** ADR-0005 no ponto de efeito, imposto pelo compilador: nenhum socket nem primitiva de saída
+no led-daemon-bin fora dos pontos autorizados, incluindo dentro de macros.
+
+**Pending.**
+- ledger-keeper;
+- push pelo proprietário e CI do PR lida job a job;
+- residuais declarados: uma primitiva nova no led-player (TD-041) e o led-hal net_time/prometheus.
+
+### 2026-12-05 — TD-040 F6: o estrutural Q5 deriva as primitivas de saída; TD-042 aberto
+
+**Done.**
+- F5 sobre 2c3e5b6:
+  - CI do PR #79 9/9, lida no log;
+  - verifier PASS;
+  - falsificador FALSE_GREEN: o P2, um blackout de boa-fé que abre um `DdpBackend` fora do `OutputManager::open`,
+    com o gate verde. STOP.
+- Decisões do proprietário (2026-12-05) → accept v3 (sha cf998c2b…a14f). O estrutural Q5 do output.rs deixa de
+  usar a lista de 4 nomes escrita à mão:
+  - deriva as primitivas por ponto fixo do fonte de produção do led-protocols e do led-player (14 hoje);
+  - lê o interior das macros (P1);
+  - tem um piso anti-vácuo.
+  A produção não muda.
+- Controlo negativo F6 4/4: o P2 exato, uma primitiva nova fictícia, a P1 e a semente vazia, todos vermelhos; C0 verde.
+- TD-042 (open, High): a `SaidaAutorizada` não tem prazo; um palco antigo sobrevive a um load recusado (V1, não medido).
+
+**Invariants verified.** ADR-0005 no ponto de efeito: nenhuma primitiva derivada fora do `OutputManager::open`, com a
+cobertura antes da primeira. Exceção nomeada: a descoberta ArtPoll do pré-voo.
+
+**Pending.**
+- Ronda final do falsificador sobre o commit F6.
+- ledger-keeper.
+- CI do PR depois do push.
+- O P2 no fio sob a regra «só loopback» é NOT_MEASURED: o ramo sem prova só existe com um alvo de rede.
+
+**Decisions.**
+- O P2 é classe (a).
+- As primitivas são derivadas e não listadas.
+- Testemunhas e testes só enviam para loopback, com recetor local.
+- Uma ronda final do falsificador, como exceção.
+- (minhas, a rever pelo proprietário) O led-player também é fonte da derivação, porque o `DdpOutput` já estava coberto.
+- (minhas, a rever pelo proprietário) A descoberta ArtPoll é exceção nomeada.
+
+### 2026-12-04c — TD-040: a saída só abre com uma SaidaAutorizada (F0–F4; pending-verification)
+
+**Done.**
+- Ramo `fix/td-040-saida-autorizada` a partir da main 8016111. O accept v2 (sha 3667955a…e76c) e o plano
+  (sha 96e3d09d…c1ce) foram aprovados pelo proprietário, com as respostas P1–P6.
+- **F1 fd700da (led-hal):**
+  - `SaidaAutorizada` com campos privados, emitida só por:
+    - `WifiBlockGuard::autorizar`, com um só check;
+    - `autorizar_com_override`;
+    - `so_loopback`, função pura.
+  - WiFi ativo nunca emite; uma sonda inexistente só emite com o override.
+  - Sonda injetável: `com_sysfs`, `com_comandos` e `nao_suportada`. Um estrutural proíbe-as em produção em todo o
+    workspace.
+  - O `AssumeNoWifi` passa para o led-hal.
+- **F2 f32f032:**
+  - O pré-voo e o run.rs recebem `&WifiBlockGuard` concreto, por isso o FM1 e os G1* passam a dar E0308.
+  - Os estruturais G1 da adenda 2 são substituídos por «zero `PermissiveGuard` / `dyn NetworkGuard` na produção»
+    (P2).
+- **F3 504d1db:**
+  - `OutputManager::open(cfg, &prova)` recusa um alvo não coberto antes de qualquer socket.
+  - A ordem passa a ser preparar → pré-voo → abrir com a prova, nos 3 caminhos.
+  - `network_ok` = «há prova», coerente com o `decidir_rede` por tabela (P5).
+  - A D1 foi alterada (Q4).
+  - O hwcheck usa a opção (a) (P3).
+- **F4:** ADR-0005 Emenda 1 (proposta, para revisão); TD-040 passa a `pending-verification`; nota no TD-041;
+  evidência `docs/evidence/td-040-saida-autorizada-2026-12-04.md`.
+
+**Invariants verified (local, macOS x86_64; P6).**
+- Gates por fatia:
+
+  | fatia | testes | N | clippy host+win | audit | suite |
+  |---|---|---|---|---|---|
+  | F0 | 1263/0/10 | 1273 | 0 / 0 | 0 Critical | 36/36 |
+  | F1 | 1271/0/10 | 1281 | 0 / 0 | 0 Critical | 36/36 |
+  | F2 | 1270/0/10 | 1280 | 0 / 0 | 0 Critical | 36/36 |
+  | F3 | 1273/0/10 | 1283 | 0 / 0 | 0 Critical | 36/36 |
+
+- Controlo negativo: F1 9/9, F2 6/6, F3 8/8. Na F3, a 1.ª tentativa da variante «palco sem prova» foi inválida
+  (âncora não única); está registada e foi repetida.
+- Evidências regeneradas pela regra 3:
+  - TD-029, na F1, na F2 e na F3;
+  - TD-036, na F3: o `custo_do_fanout.rs` abre a saída com a prova.
+
+**Pending.**
+- F5: verifier, depois o falsificador (no máximo 1 ronda), depois o ledger-keeper.
+- CI do PR e da main, lidas job a job. Só depois disso o TD-040 fecha.
+- TD-DRAFT para o operador: `custo_do_fanout` contou 0.01 alocações/frame numa corrida local sob carga. Foi verde
+  20/20 sem carga. A causa provável é a classe do TD-023 (o contador vê todas as threads).
+
+**Decisions.**
+- Decisões do proprietário de 2026-12-04: Q1–Q10 (accept v2) e P1–P6 (plano).
+- A D1 de 2026-10-07 foi alterada: uma plataforma sem sonda com alvos de rede passa a bloquear.
+
+---
+
 ### 2026-12-04b — TD-041 aberto: o lumyx-hwcheck e o led-player enviam ao rig sem guarda (ADR-0005)
 
 **Done.**

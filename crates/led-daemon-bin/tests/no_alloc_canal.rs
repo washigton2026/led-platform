@@ -22,6 +22,8 @@
 //! envio.* Não é «o blackout é grátis» — não é, e este ficheiro **mede** o que ele custa
 //! quando accionado, em vez de o esconder.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use led_core::{LogicalFrame, PixelColor};
 use led_daemon_bin::{profile_by_name, OutputConfig, OutputManager};
 use led_hardware_profile::{Calibration as ProfileCalibration, HardwareProfile};
@@ -83,7 +85,7 @@ fn abrir() -> (OutputManager, UdpSocket) {
     s.set_nonblocking(true).unwrap();
     let cfg = OutputConfig::resolve(&perfil(), &s.local_addr().unwrap().to_string(), PX)
         .expect("resolver");
-    (OutputManager::open(cfg).expect("abrir saída"), s)
+    ({ let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.expect("abrir saída"), s)
 }
 
 /// Corre `f` com a janela de medição aberta e devolve quantas alocações aconteceram.

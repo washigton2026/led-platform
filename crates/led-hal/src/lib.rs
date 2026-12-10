@@ -25,6 +25,7 @@ pub mod metrics;
 pub mod net_time;
 pub mod network_guard;
 pub mod prometheus;
+pub mod saida_autorizada;
 pub mod shared_clock;
 pub mod sim;
 
@@ -39,6 +40,7 @@ pub use engine::Core;
 pub use hal::Hal;
 pub use heartbeat::{Heartbeat, HeartbeatHandle};
 pub use network_guard::{NetworkGuard, NetworkPolicyError, PermissiveGuard, WifiBlockGuard};
+pub use saida_autorizada::{AssumeNoWifi, Autorizacao, Origem, SaidaAutorizada};
 pub use metrics::MetricsEmitter;
 pub use observability::{
     ActiveSpan, AlertCondition, AlertEngine, AlertRule, AlertSeverity,

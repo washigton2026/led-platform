@@ -19,6 +19,9 @@
 //! I/O vive no binário `lumyx-hwcheck`. Este módulo recebe **amostras** e decide — o que o
 //! torna testável sem rig, que é precisamente o que se pode fazer enquanto o rig não existe.
 
+// TD-040 (accept v4): sem ponto autorizado neste módulo — nenhum socket.
+#![cfg_attr(not(test), forbid(clippy::disallowed_types, clippy::disallowed_methods))]
+
 use std::fmt;
 
 /// Amostras de tempo, em milissegundos.

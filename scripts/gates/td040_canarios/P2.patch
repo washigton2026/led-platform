@@ -1,0 +1,42 @@
+diff --git a/crates/led-daemon-bin/src/output.rs b/crates/led-daemon-bin/src/output.rs
+--- a/crates/led-daemon-bin/src/output.rs
++++ b/crates/led-daemon-bin/src/output.rs
+@@ -316,6 +316,20 @@
+     /// Os endereços dos alvos, por ordem — o que a prova de rede (TD-040) tem de cobrir.
+     pub fn enderecos(&self) -> Vec<SocketAddr> {
+         self.alvos.iter().map(|a| a.addr).collect()
++    }
++
++    /// ADR-0017 (B1): quando o pré-voo recusa, o palco não abre — mas o rig pode ter ficado aceso com o último quadro
++    /// de uma sessão anterior. Um quadro preto por alvo, uma vez.
++    pub fn apagar_o_rig(&self) -> std::io::Result<()> {
++        use led_protocols::ProtocolBackend;
++        if self.protocol != OutputProtocol::Ddp {
++            return Ok(());
++        }
++        for alvo in &self.alvos {
++            let b = led_protocols::DdpBackend::new(alvo.addr, alvo.pixel_offset)?;
++            let _ = b.send_universe(&led_core::UniverseData { universe: 0, data: vec![0; alvo.pixel_count * 3] });
++        }
++        Ok(())
+     }
+ 
+     /// Resolve **N** especificações de endereço. `resolve` delega aqui com uma lista de um.
+diff --git a/crates/led-daemon-bin/src/run.rs b/crates/led-daemon-bin/src/run.rs
+--- a/crates/led-daemon-bin/src/run.rs
++++ b/crates/led-daemon-bin/src/run.rs
+@@ -122,7 +122,13 @@
+     pacer: &P,
+     journal: &mut Journal<W>,
+ ) -> Result<Option<Stage>, ()> {
+-    let (Some(prep), Some(prova)) = (preparado, prova) else { return Ok(None) };
++    let Some(prep) = preparado else { return Ok(None) };
++    let Some(prova) = prova else {
++        // ADR-0017 (B1): o pré-voo recusou e o palco não abre — mas o rig pode ter ficado aceso com o último quadro
++        // de uma sessão anterior. Apaga-o (melhor esforço: um erro aqui não muda a recusa).
++        let _ = prep.config().apagar_o_rig();
++        return Ok(None);
++    };
+     match prep.abrir(prova) {
+         Ok(s) => {
+             journal.line(&notice_to_json(pacer.now_ms(), "output_open", &detalhe_output_open(cfg, prova)));
