@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
 fn main() {
     let seq = led_xlights::parse_sequence_file(std::path::Path::new(
         "/Users/gabrielabambam/Desktop/meu show robô/__.xsq")).unwrap();

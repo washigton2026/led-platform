@@ -2855,4 +2855,159 @@ mod tests {
             assert!(std::panic::catch_unwind(move || verificar_modulo_movido(&l, &m)).is_err(), "não visto: {nome}");
         }
     }
+
+    // ── TD-040 adenda 6 (P-c): a assinatura concreta do open e nenhuma prova alternativa na produção ──────────
+    //
+    // A ronda G2 sobre efefc28 (2026-12-11) achou B1-sig: o `open` passava a aceitar `&impl ProvaDeRede` (uma trait nova)
+    // e uma `ProvaDeBancada` «cobre tudo, nunca injetada» abria a saída — os tokens da condição da recusa ficavam
+    // iguais (o `de_sonda_injetada()` passava a ser o da trait). Fecha-se a classe:
+    //   1. as assinaturas de `OutputManager::open` e de `primeiro_nao_coberto` são, token a token, as aceites, com a
+    //      prova concreta `&SaidaAutorizada`; e `SaidaAutorizada`, no output.rs, é a do led-hal (um `use led_hal::…`, sem
+    //      nenhum item, alias, `use … as` ou genérico com esse nome em todo o led-daemon-bin);
+    //   2. a instrução da recusa não tem atributos (B2-stmt-mac/win: um `#[cfg(…)]` no `if` tirava-a num SO);
+    //   3. em TODO o workspace (produção), nenhuma trait declara `de_sonda_injetada` ou `cobre`, e nenhum `impl … for
+    //      SaidaAutorizada` existe (o único impl é o inerente do led-hal).
+
+    const ASSINATURA_OPEN: &str = "pub fn open(cfg: OutputConfig, prova: &SaidaAutorizada) -> std::io::Result<Self>";
+    const ASSINATURA_COBERTURA: &str = "fn primeiro_nao_coberto<'a>(alvos: &'a [Alvo], prova: &SaidaAutorizada) -> Option<&'a Alvo>";
+
+    fn sig(src: &str) -> String {
+        tokens(&syn::parse_str::<syn::ForeignItemFn>(&format!("{src};")).expect("assinatura aceite").sig)
+    }
+
+    fn verificar_assinaturas(output: &str) {
+        let f = syn::parse_file(output).expect("parse");
+        let (mut open, mut cob) = (Vec::new(), Vec::new());
+        for it in &f.items {
+            match it {
+                syn::Item::Fn(x) if x.sig.ident == "primeiro_nao_coberto" => cob.push(format!("{}{}", tokens(&x.vis), tokens(&x.sig))),
+                syn::Item::Impl(i) if tokens(&i.self_ty) == "OutputManager" => {
+                    for ii in &i.items {
+                        if let syn::ImplItem::Fn(x) = ii {
+                            if x.sig.ident == "open" {
+                                open.push(format!("{} {}", tokens(&x.vis), tokens(&x.sig)));
+                                if let Some(syn::Stmt::Expr(syn::Expr::If(se), _)) = x.block.stmts.first() {
+                                    assert!(se.attrs.is_empty(), "a recusa não tem atributos (B2-stmt): {:?}", se.attrs.iter().map(tokens).collect::<Vec<_>>());
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(open, vec![format!("pub {}", sig(ASSINATURA_OPEN.trim_start_matches("pub ")))], "assinatura do OutputManager::open (B1-sig)");
+        assert_eq!(cob, vec![sig(ASSINATURA_COBERTURA)], "assinatura do primeiro_nao_coberto (B1-sig)");
+    }
+
+    /// `SaidaAutorizada` no led-daemon-bin é sempre a do led-hal; e, em todo o workspace, nenhuma prova alternativa.
+    fn verificar_sem_prova_alternativa(fontes: &[(String, String)]) {
+        use syn::visit::Visit;
+        #[derive(Default)]
+        struct V { achados: Vec<String>, daemon: bool }
+        impl<'ast> Visit<'ast> for V {
+            fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+                let teste = m.attrs.iter().any(|a| {
+                    let t = a.meta.to_token_stream().to_string();
+                    a.path().is_ident("cfg") && (t == "cfg (test)" || t.starts_with("cfg (all (test ,"))
+                });
+                if !teste { syn::visit::visit_item_mod(self, m) }
+            }
+            fn visit_item_trait(&mut self, t: &'ast syn::ItemTrait) {
+                for ti in &t.items {
+                    if let syn::TraitItem::Fn(f) = ti {
+                        let n = f.sig.ident.to_string();
+                        if n == "de_sonda_injetada" || n == "cobre" { self.achados.push(format!("trait {} fn {n}", t.ident)) }
+                    }
+                }
+                syn::visit::visit_item_trait(self, t);
+            }
+            fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+                let alvo = i.self_ty.to_token_stream().to_string();
+                if alvo.split(" :: ").last() == Some("SaidaAutorizada") && i.trait_.is_some() {
+                    self.achados.push(format!("impl … for {alvo}"));
+                }
+                syn::visit::visit_item_impl(self, i);
+            }
+            fn visit_item_type(&mut self, t: &'ast syn::ItemType) {
+                if self.daemon && t.ident == "SaidaAutorizada" { self.achados.push("type SaidaAutorizada".into()) }
+                syn::visit::visit_item_type(self, t);
+            }
+            fn visit_item_struct(&mut self, s: &'ast syn::ItemStruct) {
+                if self.daemon && s.ident == "SaidaAutorizada" { self.achados.push("struct SaidaAutorizada".into()) }
+                syn::visit::visit_item_struct(self, s);
+            }
+            fn visit_item_enum(&mut self, e: &'ast syn::ItemEnum) {
+                if self.daemon && e.ident == "SaidaAutorizada" { self.achados.push("enum SaidaAutorizada".into()) }
+                syn::visit::visit_item_enum(self, e);
+            }
+            fn visit_use_rename(&mut self, r: &'ast syn::UseRename) {
+                if self.daemon && r.rename == "SaidaAutorizada" { self.achados.push(format!("use {} as SaidaAutorizada", r.ident)) }
+                syn::visit::visit_use_rename(self, r);
+            }
+            fn visit_generic_param(&mut self, g: &'ast syn::GenericParam) {
+                if let syn::GenericParam::Type(t) = g {
+                    if self.daemon && t.ident == "SaidaAutorizada" { self.achados.push("genérico SaidaAutorizada".into()) }
+                }
+                syn::visit::visit_generic_param(self, g);
+            }
+        }
+        let mut achados = Vec::new();
+        for (n, t) in fontes {
+            let producao = !n.contains("/tests/") && !n.contains("/benches/") && !n.contains("/examples/") && !n.starts_with("integration-tests/");
+            if !producao { continue }
+            let Ok(f) = syn::parse_file(t) else { continue };
+            let mut v = V { daemon: n.starts_with("crates/led-daemon-bin/"), ..V::default() };
+            v.visit_file(&f);
+            achados.extend(v.achados.into_iter().map(|a| format!("{n}: {a}")));
+        }
+        assert!(achados.is_empty(), "prova alternativa na produção (B1-sig, B1-traitnome, A1-default/from/trait): {achados:?}");
+        // o use do output.rs traz a SaidaAutorizada do led_hal
+        let out = fontes.iter().find(|(n, _)| n == "crates/led-daemon-bin/src/output.rs").expect("output.rs").1.clone();
+        let f = syn::parse_file(&out).unwrap();
+        let usa = f.items.iter().any(|it| matches!(it, syn::Item::Use(u) if {
+            let t = tokens(&u.tree);
+            t.starts_with("led_hal :: ") && t.contains("SaidaAutorizada")
+        }));
+        assert!(usa, "output.rs: `use led_hal::{{…, SaidaAutorizada}}`");
+    }
+
+    #[test]
+    fn o_open_tem_a_assinatura_concreta_e_nao_ha_prova_alternativa() {
+        let src = include_str!("output.rs").replace("\r\n", "\n");
+        verificar_assinaturas(&src);
+        let fontes = fontes_rs_do_workspace();
+        verificar_sem_prova_alternativa(&fontes);
+        // KB-012
+        let sig_open = concat!("pub fn open(cfg: OutputConfig, prova: &", "SaidaAutorizada) -> std::io::Result<Self> {");
+        let sig_cob = concat!("fn primeiro_nao_coberto<'a>(alvos: &'a [Alvo], prova: &", "SaidaAutorizada) -> Option<&'a Alvo> {");
+        let cond = concat!("        if prova.de_sonda_injetada() && ", "!cfg!(test) {\n");
+        assert_eq!((src.matches(sig_open).count(), src.matches(sig_cob).count(), src.matches(cond).count()), (1, 1, 1), "premissas");
+        let iscas = [
+            ("B1-sig open", src.replacen(sig_open, "pub fn open(cfg: OutputConfig, prova: &impl ProvaDeRede) -> std::io::Result<Self> {", 1)),
+            ("B1-sig cobertura", src.replacen(sig_cob, "fn primeiro_nao_coberto<'a>(alvos: &'a [Alvo], prova: &impl ProvaDeRede) -> Option<&'a Alvo> {", 1)),
+            ("open genérico", src.replacen(sig_open, "pub fn open<P: ProvaDeRede>(cfg: OutputConfig, prova: &P) -> std::io::Result<Self> {", 1)),
+            ("open dyn", src.replacen(sig_open, "pub fn open(cfg: OutputConfig, prova: &dyn ProvaDeRede) -> std::io::Result<Self> {", 1)),
+            ("B2-stmt-mac", src.replacen(cond, &format!("        #[cfg(not(all(target_os = \"macos\", not(debug_assertions))))]\n{cond}"), 1)),
+        ];
+        for (nome, s) in iscas {
+            assert_ne!(s, src, "premissa: «{nome}»");
+            assert!(std::panic::catch_unwind(|| verificar_assinaturas(&s)).is_err(), "não visto: {nome}");
+        }
+        let com = |f: &str, extra: &str| -> Vec<(String, String)> {
+            fontes.iter().map(|(n, t)| if n == f { (n.clone(), format!("{t}\n{extra}\n")) } else { (n.clone(), t.clone()) }).collect()
+        };
+        let o = "crates/led-daemon-bin/src/output.rs";
+        let iscas_ws = [
+            ("trait ProvaDeRede", com(o, "pub trait ProvaDeRede { fn de_sonda_injetada(&self) -> bool; fn cobre(&self, a: &SocketAddr) -> bool; }")),
+            ("B1-traitnome", com("crates/led-daemon-bin/src/stage.rs", "pub trait Recusa { fn de_sonda_injetada(&self) -> bool { false } }")),
+            ("impl for SaidaAutorizada", com(o, "impl Clone for SaidaAutorizada { fn clone(&self) -> Self { todo!() } }")),
+            ("type alias", com("crates/led-daemon-bin/src/run.rs", "pub type SaidaAutorizada = u8;")),
+            ("use as", com("crates/led-daemon-bin/src/stage.rs", "pub use crate::output::Alvo as SaidaAutorizada;")),
+            ("trait noutro crate", com("crates/led-player/src/lib.rs", "pub trait Cobertura { fn cobre(&self, a: &std::net::SocketAddr) -> bool; }")),
+        ];
+        for (nome, f2) in iscas_ws {
+            assert!(std::panic::catch_unwind(|| verificar_sem_prova_alternativa(&f2)).is_err(), "não visto: {nome}");
+        }
+    }
 }

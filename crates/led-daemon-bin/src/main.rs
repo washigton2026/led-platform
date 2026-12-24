@@ -2,6 +2,7 @@
 //! laço seja testável sem processo, sem relógio e sem sinais.
 
 // TD-040 (accept v4): sem ponto autorizado neste binário — nenhum socket.
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
 #![forbid(clippy::disallowed_types, clippy::disallowed_methods)]
 
 #[cfg(unix)]

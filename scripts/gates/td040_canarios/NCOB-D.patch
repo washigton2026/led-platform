@@ -2,7 +2,7 @@ diff --git a/crates/led-daemon-bin/src/lib.rs b/crates/led-daemon-bin/src/lib.rs
 index a402df3..b9f28b6 100644
 --- a/crates/led-daemon-bin/src/lib.rs
 +++ b/crates/led-daemon-bin/src/lib.rs
-@@ -32,6 +32,7 @@ pub mod limits;
+@@ -33,6 +33,7 @@ pub mod limits;
  pub mod journal;
  pub mod loader;
  pub mod output;

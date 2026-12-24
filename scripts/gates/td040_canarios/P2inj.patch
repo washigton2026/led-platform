@@ -2,7 +2,7 @@ diff --git a/crates/led-daemon-bin/src/bin/lumyx-hwcheck.rs b/crates/led-daemon-
 index 2ee1084..3251075 100644
 --- a/crates/led-daemon-bin/src/bin/lumyx-hwcheck.rs
 +++ b/crates/led-daemon-bin/src/bin/lumyx-hwcheck.rs
-@@ -316,7 +316,7 @@ fn abrir_com_prova(cfg: OutputConfig) -> Result<OutputManager, String> {
+@@ -317,7 +317,7 @@ fn abrir_com_prova(cfg: OutputConfig) -> Result<OutputManager, String> {
      let prova = match led_hal::SaidaAutorizada::so_loopback(&alvos) {
          Some(p) => p,
          None => {

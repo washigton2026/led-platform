@@ -10,6 +10,7 @@
 //!   produces one; the HAL consumes it. This crate owns only the *compiled artifact*, not
 //!   the high-level layout model.
 
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
 pub mod contract_version;
 pub mod mapping;
 pub mod provenance;

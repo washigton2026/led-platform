@@ -1,0 +1,21 @@
+# TD-040 adenda 6, revisão 3 (P-c3, requisito C) — censo do `unsafe` do workspace.
+# Uma linha por ficheiro .rs com `unsafe` (contado nos tokens, dentro de macros, sem comentários):
+#   ficheiro <TAB> n.º de `unsafe` <TAB> itens que o contêm (nome#FNV-1a 64 dos tokens do item) <TAB> FNV-1a 64 da superfície pub do ficheiro
+# Gate: led-daemon-bin `testes_td040_estrutura::censo_do_unsafe`. Produção só nas exceções (audio-core, led-pixel-engine,
+# led-triple); fora delas só em testes (alocadores de contagem dos gates no-alloc). Mais/menos `unsafe`, um invólucro
+# mudado ou uma superfície pub nova num destes ficheiros = decisão de accept. Retirar linhas daqui é editar um gate (classe b).
+crates/audio-core/src/ring_buffer.rs	3	impl Sync for RingBuffer#1fa2fe21f25d7a79 impl RingBuffer#ca226fdc6d8587c9	3b8662e455345d66
+crates/audio-core/tests/no_alloc.rs	5	impl GlobalAlloc for Counting#b35f4317963a81ca	2946e80678323565
+crates/led-daemon-bin/tests/custo_do_fanout.rs	5	impl GlobalAlloc for Contador#837117cdd3f402e9	469778cfae0e8623
+crates/led-daemon-bin/tests/custo_do_on_tick.rs	5	impl GlobalAlloc for Contador#791bc91adc139578	469778cfae0e8623
+crates/led-daemon-bin/tests/ipc_line_limit.rs	7	impl GlobalAlloc for Contador#fddf0a3d5a0590bb	6c6c45c923f49907
+crates/led-daemon-bin/tests/no_alloc_canal.rs	5	impl GlobalAlloc for Contador#837117cdd3f402e9	469778cfae0e8623
+crates/led-hal/tests/chave_do_selo_independente.rs	3	fn para_prova#8cdaad0176d4981a fn a_chave_do_selo_nao_se_recupera_pelos_randomstate_seguintes_do_mesmo_thread#3dc8757aaad793a8	cbf29ce484222325
+crates/led-hal/tests/no_alloc.rs	5	impl GlobalAlloc for Counting#b35f4317963a81ca	2946e80678323565
+crates/led-hal/tests/prova_forjada_recusada.rs	2	fn para_espelho#b69104917f5e0b52 fn para_prova#b5b54d5d35ad80fb	cbf29ce484222325
+crates/led-pixel-engine/src/reactive.rs	9	no_alloc_fallback::impl GlobalAlloc for Contador#04906c980f967689	7cd4b7bc1be9807c
+crates/led-pixel-engine/tests/no_alloc.rs	5	impl GlobalAlloc for Counting#b35f4317963a81ca	2946e80678323565
+crates/led-pixel-engine/tests/no_alloc_reativo.rs	9	impl GlobalAlloc for Contador#04906c980f967689	469778cfae0e8623
+crates/led-protocols/tests/no_alloc.rs	5	impl GlobalAlloc for Counting#1b66ff7bc4b6dbe6	2946e80678323565
+crates/led-sequencer/tests/no_alloc.rs	5	impl GlobalAlloc for Counting#b35f4317963a81ca	2946e80678323565
+crates/led-triple/src/lib.rs	5	impl Sync for Inner < T >#990ee1814c9fcea1 impl Send for Producer < T >#00cbbf31b24df0c2 impl Send for Consumer < T >#40631bac91e6be64 impl Producer < T >#134e82385ce85c28 impl Consumer < T >#d9d1f5c670932eea	6365f2aec6f89b81

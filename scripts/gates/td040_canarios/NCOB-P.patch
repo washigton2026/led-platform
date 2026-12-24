@@ -1,7 +1,7 @@
 diff --git a/crates/led-protocols/src/lib.rs b/crates/led-protocols/src/lib.rs
 --- a/crates/led-protocols/src/lib.rs
 +++ b/crates/led-protocols/src/lib.rs
-@@ -40,6 +40,7 @@
+@@ -41,6 +41,7 @@
  pub mod pool;
  pub mod router;
  pub mod sender;

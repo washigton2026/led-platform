@@ -13,6 +13,10 @@
 //! heartbeat never zeros, zero allocation on the hot path, Core reaches hardware only
 //! through `ProtocolOutput`.
 
+// TD-040 adenda 6 (P-c): sem `unsafe` no crate que emite a SaidaAutorizada — fecha `transmute`/`zeroed`/`MaybeUninit`
+// para fabricar a prova (A1-tm, A1-zeroed da ronda G2 sobre efefc28). Fixado pelo estrutural do saida_autorizada.rs.
+#![forbid(unsafe_code)]
+
 pub mod calibration;
 pub mod chaos;
 pub mod cluster;

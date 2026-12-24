@@ -13,9 +13,6 @@
 //! - `WifiActive` nunca emite, com ou sem override.
 //! - O token do override ([`AssumeNoWifi`]) vive aqui (Q3); em produção, só o parser da CLI do daemon o cria.
 
-use crate::network_guard::{NetworkGuard, NetworkPolicyError, WifiBlockGuard};
-use std::net::SocketAddr;
-
 /// O operador passou `--assume-no-wifi` NESTA execução (TD-029 R8.5, NV10; movido para o led-hal no TD-040, Q3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssumeNoWifi {
@@ -44,103 +41,171 @@ pub enum Origem {
     SoLoopback,
 }
 
-/// A prova. Campos privados e nenhum construtor fora deste módulo.
-#[derive(Debug, PartialEq, Eq)]
-pub struct SaidaAutorizada {
-    alvos: Vec<SocketAddr>,
-    origem: Origem,
-    sonda: &'static str,
-    /// TD-040 adenda 4 (P-a): `true` sse a guarda que emitiu NÃO mede com a sonda real (`WifiBlockGuard::sonda_real`).
-    /// Privado e só escrito em `autorizar_com`/`so_loopback`: não há construtor público nem `Clone`/`Default`.
-    injetada: bool,
-}
+// ── TD-040 adenda 6, revisão 2 (P-c2): o SELO ─────────────────────────────────────────────────────────────────────
+//
+// A prova, a Autorizacao e o único caminho que as emite (autorizar / autorizar_com_override / autorizar_com) vivem neste
+// módulo privado. Os campos da SaidaAutorizada são privados AO SELO: fora dele — no resto deste ficheiro, noutro módulo do
+// led-hal, num `macro_rules!` de outro crate, num proc-macro — um literal `SaidaAutorizada { … }` é E0451, imposto pelo
+// compilador e não por uma contagem de texto (a revisão 1 contava tokens e um macro do led-core passava ao lado: A1-core,
+// 2026-12-11). O conteúdo do selo é fixado por impressão digital (`o_selo_e_o_unico_sitio_que_constroi_a_prova`):
+// mudá-lo é uma decisão de accept. `#![forbid(unsafe_code)]` no lib.rs fecha transmute/zeroed/MaybeUninit.
+pub use selo::{Autorizacao, SaidaAutorizada};
 
-impl SaidaAutorizada {
-    /// **Só loopback** (Q2, P4): `Some` sse a lista não é vazia e TODOS os alvos são loopback (`127.0.0.0/8`, `::1`).
-    /// Um misto, só rede, multicast, link-local ou a lista vazia → `None`.
-    pub fn so_loopback(alvos: &[SocketAddr]) -> Option<Self> {
-        (!alvos.is_empty() && alvos.iter().all(|a| a.ip().is_loopback()))
-            .then(|| SaidaAutorizada { alvos: alvos.to_vec(), origem: Origem::SoLoopback, sonda: "nenhuma (so loopback)", injetada: false })
+mod selo {
+    use super::{AssumeNoWifi, Origem};
+    use crate::network_guard::{NetworkGuard, NetworkPolicyError, WifiBlockGuard};
+    use std::hash::BuildHasher;
+    use std::net::SocketAddr;
+    use std::sync::OnceLock;
+
+    /// TD-040 adenda 6, revisões 7 e 8 (P-c7, P-c8): a chave do selo, aleatória por processo (SipHash com chaves do
+    /// sistema operativo, `RandomState`), criada na 1.ª prova e nunca exposta. Privada AO SELO: fora dele não há nome.
+    /// Nasce num thread próprio que morre logo a seguir (V3-P10 do verificador): os `RandomState::new()` do mesmo
+    /// thread partilham `k1` e incrementam `k0`, e um chamador que lesse o seguinte recuperava a chave por subtração; um
+    /// thread novo tem chaves novas do sistema operativo, e ninguém mais lhe pede um `RandomState`.
+    static CHAVE: OnceLock<std::collections::hash_map::RandomState> = OnceLock::new();
+
+    /// A chave do selo, criada uma vez num thread próprio. Sem thread não há chave, e sem chave não há prova (falha fechada).
+    fn chave() -> &'static std::collections::hash_map::RandomState {
+        CHAVE.get_or_init(|| {
+            std::thread::spawn(std::collections::hash_map::RandomState::new)
+                .join()
+                .expect("TD-040: a chave do selo nasce num thread próprio")
+        })
     }
 
-    /// Esta prova cobre `alvo` (endereço E porta)?
-    pub fn cobre(&self, alvo: &SocketAddr) -> bool {
-        self.alvos.contains(alvo)
+    /// A marca de uma prova: liga os alvos, a origem, a sonda e a proveniência à chave do processo. Uma prova forjada por
+    /// cópia de bytes (transmute, um macro ou proc-macro que gere `unsafe`, um defeito do compilador: V3-P2b, P3, P5, P8,
+    /// P9, R8) ou alterada depois de emitida não tem a marca certa, e `cobre`/`de_sonda_injetada` recusam-na.
+    fn marca(alvos: &[SocketAddr], origem: Origem, sonda: &str, injetada: bool) -> u64 {
+        let o: u8 = match origem { Origem::Verificada => 1, Origem::Override => 2, Origem::SoLoopback => 3 };
+        chave().hash_one((alvos, o, sonda, injetada))
     }
 
-    pub fn origem(&self) -> Origem {
-        self.origem
+    /// A prova. Campos privados e nenhum construtor fora deste módulo.
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct SaidaAutorizada {
+        alvos: Vec<SocketAddr>,
+        origem: Origem,
+        sonda: &'static str,
+        /// TD-040 adenda 4 (P-a): `true` sse a guarda que emitiu NÃO mede com a sonda real (`WifiBlockGuard::sonda_real`).
+        /// Privado e só escrito em `autorizar_com`/`so_loopback`: não há construtor público nem `Clone`/`Default`.
+        injetada: bool,
+        /// TD-040 revisão 7 (P-c7): `marca(alvos, origem, sonda, injetada)` no momento da emissão.
+        selo: u64,
     }
 
-    pub fn alvos(&self) -> &[SocketAddr] {
-        &self.alvos
+    impl SaidaAutorizada {
+        /// Esta prova foi emitida por este selo, neste processo, e não foi alterada?
+        fn autentica(&self) -> bool {
+            self.selo == marca(&self.alvos, self.origem, self.sonda, self.injetada)
+        }
+
+        /// **Só loopback** (Q2, P4): `Some` sse a lista não é vazia e TODOS os alvos são loopback (`127.0.0.0/8`, `::1`).
+        /// Um misto, só rede, multicast, link-local ou a lista vazia → `None`.
+        pub fn so_loopback(alvos: &[SocketAddr]) -> Option<Self> {
+            let sonda = "nenhuma (so loopback)";
+            (!alvos.is_empty() && alvos.iter().all(|a| a.ip().is_loopback())).then(|| SaidaAutorizada {
+                alvos: alvos.to_vec(),
+                origem: Origem::SoLoopback,
+                sonda,
+                injetada: false,
+                selo: marca(alvos, Origem::SoLoopback, sonda, false),
+            })
+        }
+
+        /// Esta prova cobre `alvo` (endereço E porta)? Uma prova sem a marca certa (P-c7) não cobre nada.
+        pub fn cobre(&self, alvo: &SocketAddr) -> bool {
+            self.autentica() && self.alvos.contains(alvo)
+        }
+
+        pub fn origem(&self) -> Origem {
+            self.origem
+        }
+
+        pub fn alvos(&self) -> &[SocketAddr] {
+            &self.alvos
+        }
+
+        /// O nome da guarda (e da fonte) que mediu, para o journal.
+        /// TD-040 adenda 4 (P-a): `true` sse a prova foi emitida por uma `WifiBlockGuard` com sonda INJETADA. Os pontos de
+        /// efeito recusam-na fora dos testes unitários do próprio crate (`cfg!(test)`), seja qual for o build. Uma prova
+        /// `so_loopback` não mediu nada e dá `false`.
+        pub fn de_sonda_injetada(&self) -> bool {
+            // P-c7: uma prova sem a marca certa conta como injetada (o open recusa-a fora dos testes, antes de tudo).
+            self.injetada || !self.autentica()
+        }
+
+        pub fn sonda(&self) -> &'static str {
+            self.sonda
+        }
     }
 
-    /// O nome da guarda (e da fonte) que mediu, para o journal.
-    /// TD-040 adenda 4 (P-a): `true` sse a prova foi emitida por uma `WifiBlockGuard` com sonda INJETADA. Os pontos de
-    /// efeito recusam-na fora dos testes unitários do próprio crate (`cfg!(test)`), seja qual for o build. Uma prova
-    /// `so_loopback` não mediu nada e dá `false`.
-    pub fn de_sonda_injetada(&self) -> bool {
-        self.injetada
+    /// O resultado de UMA consulta à guarda: o que ela mediu (para o journal) e a prova, se foi emitida.
+    #[derive(Debug)]
+    pub struct Autorizacao {
+        medido: Result<(), NetworkPolicyError>,
+        prova: Option<SaidaAutorizada>,
     }
 
-    pub fn sonda(&self) -> &'static str {
-        self.sonda
-    }
-}
+    impl Autorizacao {
+        pub fn medido(&self) -> &Result<(), NetworkPolicyError> {
+            &self.medido
+        }
 
-/// O resultado de UMA consulta à guarda: o que ela mediu (para o journal) e a prova, se foi emitida.
-#[derive(Debug)]
-pub struct Autorizacao {
-    medido: Result<(), NetworkPolicyError>,
-    prova: Option<SaidaAutorizada>,
-}
+        pub fn prova(&self) -> Option<&SaidaAutorizada> {
+            self.prova.as_ref()
+        }
 
-impl Autorizacao {
-    pub fn medido(&self) -> &Result<(), NetworkPolicyError> {
-        &self.medido
+        pub fn em_partes(self) -> (Result<(), NetworkPolicyError>, Option<SaidaAutorizada>) {
+            (self.medido, self.prova)
+        }
     }
 
-    pub fn prova(&self) -> Option<&SaidaAutorizada> {
-        self.prova.as_ref()
-    }
+    impl WifiBlockGuard {
+        /// Consulta a guarda UMA vez e emite a prova para `alvos` sse a medição deu `Ok(())`.
+        pub fn autorizar(&self, alvos: &[SocketAddr]) -> Autorizacao {
+            self.autorizar_com(alvos, None)
+        }
 
-    pub fn em_partes(self) -> (Result<(), NetworkPolicyError>, Option<SaidaAutorizada>) {
-        (self.medido, self.prova)
-    }
-}
+        /// Como [`Self::autorizar`], com o override: uma sonda falhada ou inexistente emite com origem `Override`.
+        /// WiFi ATIVO nunca emite.
+        pub fn autorizar_com_override(&self, alvos: &[SocketAddr], afirmado: &AssumeNoWifi) -> Autorizacao {
+            self.autorizar_com(alvos, Some(afirmado))
+        }
 
-impl WifiBlockGuard {
-    /// Consulta a guarda UMA vez e emite a prova para `alvos` sse a medição deu `Ok(())`.
-    pub fn autorizar(&self, alvos: &[SocketAddr]) -> Autorizacao {
-        self.autorizar_com(alvos, None)
-    }
-
-    /// Como [`Self::autorizar`], com o override: uma sonda falhada ou inexistente emite com origem `Override`.
-    /// WiFi ATIVO nunca emite.
-    pub fn autorizar_com_override(&self, alvos: &[SocketAddr], afirmado: &AssumeNoWifi) -> Autorizacao {
-        self.autorizar_com(alvos, Some(afirmado))
-    }
-
-    fn autorizar_com(&self, alvos: &[SocketAddr], afirmado: Option<&AssumeNoWifi>) -> Autorizacao {
-        let medido = self.check();
-        let origem = match (&medido, afirmado) {
-            (Ok(()), _) => Some(Origem::Verificada),
-            (Err(NetworkPolicyError::WifiActive { .. }), _) => None,
-            (Err(NetworkPolicyError::ProbeFailed { .. }), Some(_)) => Some(Origem::Override),
-            (Err(NetworkPolicyError::ProbeUnavailable { .. }), Some(_)) => Some(Origem::Override),
-            (Err(NetworkPolicyError::ProbeFailed { .. }), None) => None,
-            (Err(NetworkPolicyError::ProbeUnavailable { .. }), None) => None,
-        };
-        let injetada = !self.sonda_real();
-        let prova = origem.map(|origem| SaidaAutorizada { alvos: alvos.to_vec(), origem, sonda: self.name(), injetada });
-        Autorizacao { medido, prova }
+        fn autorizar_com(&self, alvos: &[SocketAddr], afirmado: Option<&AssumeNoWifi>) -> Autorizacao {
+            // P-c9 (V3-P11v): a proveniência é lida antes E depois da medição. Uma guarda que mude durante o `check()`
+            // (só possível com `unsafe`) nunca passa de injetada a real.
+            let sonda_antes = self.sonda_real();
+            let medido = NetworkGuard::check(self);
+            let origem = match (&medido, afirmado) {
+                (Ok(()), _) => Some(Origem::Verificada),
+                (Err(NetworkPolicyError::WifiActive { .. }), _) => None,
+                (Err(NetworkPolicyError::ProbeFailed { .. }), Some(_)) => Some(Origem::Override),
+                (Err(NetworkPolicyError::ProbeUnavailable { .. }), Some(_)) => Some(Origem::Override),
+                (Err(NetworkPolicyError::ProbeFailed { .. }), None) => None,
+                (Err(NetworkPolicyError::ProbeUnavailable { .. }), None) => None,
+            };
+            let injetada = !(sonda_antes && self.sonda_real());
+            let sonda = NetworkGuard::name(self);
+            let prova = origem.map(|origem| SaidaAutorizada {
+                alvos: alvos.to_vec(),
+                origem,
+                sonda,
+                injetada,
+                selo: marca(alvos, origem, sonda, injetada),
+            });
+            Autorizacao { medido, prova }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network_guard::{NetworkGuard, NetworkPolicyError, WifiBlockGuard};
+    use std::net::SocketAddr;
     use std::sync::Arc;
 
     fn a(s: &str) -> SocketAddr {
@@ -542,7 +607,7 @@ mod tests {
     // deixava a prova de uma sonda injetada sem marca em release, com a suite toda verde (a CI só corre debug). Qualquer
     // conjunção que seja verdadeira na CI e falsa em produção (`cfg!(…)`, `env!`, `std::env`, …) faz o mesmo. Por isso
     // não se procuram palavras: cada ponto de decisão tem de ser, token a token, a forma aceite.
-    //   1. `autorizar_com`: exatamente um `let injetada = !self.sonda_real();` e o literal usa o campo abreviado
+    //   1. `autorizar_com`: exatamente um `let injetada = !(sonda_antes && self.sonda_real());` e o literal usa o campo abreviado
     //      `injetada`; `so_loopback`: `injetada: false`.
     //   2. `de_sonda_injetada()`: o corpo é `{ self.injetada }`; nenhum outro acesso a `.injetada` em produção.
     //   3. `WifiBlockGuard::sonda_real()` (network_guard.rs): o `match` aceite, braço a braço.
@@ -595,15 +660,15 @@ mod tests {
         }
         let mut v = V::default();
         v.visit_file(saida);
-        assert_eq!(v.lets, vec![("autorizar_com".to_string(), forma("!self.sonda_real()"))],
-            "o único `let injetada` é `!self.sonda_real()` em autorizar_com (A2r)");
+        assert_eq!(v.lets, vec![("autorizar_com".to_string(), forma("!(sonda_antes && self.sonda_real())"))],
+            "o único `let injetada` é `!(sonda_antes && self.sonda_real())` em autorizar_com (A2r, P-c9)");
         let mut campos = v.campos.clone();
         campos.sort();
         assert_eq!(campos, vec![("autorizar_com".to_string(), "<abreviado>".to_string()), ("so_loopback".to_string(), "false".to_string())],
             "o campo injetada: abreviado em autorizar_com, `false` em so_loopback");
-        assert_eq!(v.getter, vec![tokens(&syn::parse_str::<syn::Block>("{ self.injetada }").unwrap())],
-            "de_sonda_injetada() devolve o campo e nada mais");
-        assert_eq!(v.acessos, vec!["de_sonda_injetada".to_string()], "o campo injetada só é lido no getter");
+        assert_eq!(v.getter, vec![tokens(&syn::parse_str::<syn::Block>("{ self.injetada || !self.autentica() }").unwrap())],
+            "de_sonda_injetada() devolve o campo, ou true se a prova não tem a marca certa (P-c7), e nada mais");
+        assert_eq!(v.acessos, vec!["autentica".to_string(), "de_sonda_injetada".to_string()], "o campo injetada só é lido na verificação da marca (P-c7) e no getter");
         // 3. o `match` de sonda_real, na guarda
         let mut corpo = None;
         for it in &guarda.items {
@@ -631,15 +696,16 @@ mod tests {
         let p = |s: &str| syn::parse_file(s).expect("parse");
         verificar_proveniencia_exata(&p(&saida), &p(&guarda));
         // controlos negativos (KB-012): cada mutação muda o código de produção e tem de reprovar.
-        let lets = "let injetada = !self.sonda_real();";
+        let lets = "let injetada = !(sonda_antes && self.sonda_real());";
         let isca_saida = [
-            ("A2r debug_assertions", saida.replacen(lets, "let injetada = !self.sonda_real() && cfg!(debug_assertions);", 1)),
-            ("A2r env", saida.replacen(lets, "let injetada = !self.sonda_real() && std::env::var(\"CI\").is_ok();", 1)),
+            ("A2r debug_assertions", saida.replacen(lets, "let injetada = !(sonda_antes && self.sonda_real()) && cfg!(debug_assertions);", 1)),
+            ("A2r env", saida.replacen(lets, "let injetada = !(sonda_antes && self.sonda_real()) && std::env::var(\"CI\").is_ok();", 1)),
             ("injetada sempre false", saida.replacen(lets, "let injetada = false;", 1)),
-            ("let de novo", saida.replacen(lets, "let injetada = !self.sonda_real(); let injetada = injetada && cfg!(test);", 1)),
-            ("campo com valor", saida.replacen("sonda: self.name(), injetada })", "sonda: self.name(), injetada: injetada && cfg!(test) })", 1)),
-            ("so_loopback true", saida.replacen("sonda: \"nenhuma (so loopback)\", injetada: false", "sonda: \"nenhuma (so loopback)\", injetada: cfg!(test)", 1)),
-            ("getter condicionado", saida.replacen("        self.injetada\n", "        self.injetada && cfg!(debug_assertions)\n", 1)),
+            ("let de novo", saida.replacen(lets, "let injetada = !(sonda_antes && self.sonda_real()); let injetada = injetada && cfg!(test);", 1)),
+            ("campo com valor", saida.replacen("                injetada,\n                selo: marca(alvos, origem, sonda, injetada),", "                injetada: injetada && cfg!(test),\n                selo: marca(alvos, origem, sonda, injetada),", 1)),
+            ("so_loopback true", saida.replacen("                injetada: false,\n", "                injetada: cfg!(test),\n", 1)),
+            ("getter condicionado", saida.replacen("            self.injetada || !self.autentica()\n", "            self.injetada && cfg!(debug_assertions) || !self.autentica()\n", 1)),
+            ("marca ignorada no getter", saida.replacen("            self.injetada || !self.autentica()\n", "            self.injetada\n", 1)),
         ];
         for (nome, s) in isca_saida {
             assert_ne!(s, saida, "premissa: a isca «{nome}» mudou o ficheiro");
@@ -736,4 +802,461 @@ mod tests {
         }
     }
 
+
+    // ── TD-040 adenda 6 (P-c): a SaidaAutorizada só é construída em dois sítios, em todo o led-hal, ao nível dos tokens
+    //
+    // A ronda G2 sobre efefc28 (2026-12-11) achou A1-mac: um `macro_rules!` no saida_autorizada.rs construía
+    // `SaidaAutorizada { …, injetada: false }` atrás de um `pub fn do_inventario` novo; o estrutural da adenda 5 usa o syn,
+    // que não lê o corpo de um macro, e nenhum gate fixava a API pública. A ronda gerou também A1-trait/default/from/mx/
+    // path/inc/buildrs/proc/tm/zeroed/reexp (não medidos). Fecha-se a classe, não as formas:
+    //   1. em TODOS os fontes de produção do led-hal (todos os ficheiros, todas as extensões), a sequência de tokens
+    //      `SaidaAutorizada {` (fora do `struct`) aparece exatamente 2 vezes — so_loopback e autorizar_com —, contando
+    //      dentro de macros; nenhum `Self {` no impl da prova;
+    //   2. o led-hal não tem build.rs, nem ficheiros fora de .rs em src/, nem `include!`/`include_str!`/`include_bytes!`,
+    //      nem `#[path]`, nem `macro_rules!` na produção; as dependências normais são exatamente {led-core};
+    //      `#![forbid(unsafe_code)]` no lib.rs (transmute/zeroed/MaybeUninit);
+    //   3. a API pública do saida_autorizada.rs e os `pub use`/`pub mod` do lib.rs são os aceites; os únicos impl sobre a
+    //      SaidaAutorizada, em todo o workspace, são o inerente deste ficheiro.
+
+    use std::collections::BTreeSet;
+
+    /// Os tokens de produção de um ficheiro: os itens fora de `#[cfg(test)]`, com os atributos internos.
+    fn tokens_de_producao(src: &str) -> proc_macro2::TokenStream {
+        let f = syn::parse_file(src).expect("parse");
+        let mut ts = proc_macro2::TokenStream::new();
+        for a in &f.attrs { ts.extend(a.to_token_stream()); }
+        for it in &f.items {
+            let attrs: &[syn::Attribute] = match it { syn::Item::Mod(m) => &m.attrs, syn::Item::Fn(x) => &x.attrs, syn::Item::Impl(x) => &x.attrs, _ => &[] };
+            if !e_cfg_test(attrs) { ts.extend(it.to_token_stream()); }
+        }
+        ts
+    }
+
+    /// Conta `<nome> {` (grupo de chavetas logo a seguir ao identificador), exceto depois de `struct`/`enum`/`union`,
+    /// recursivamente — dentro de macros, closures e grupos.
+    fn construcoes(ts: proc_macro2::TokenStream, nome: &str) -> usize {
+        use proc_macro2::{Delimiter, TokenTree};
+        let v: Vec<TokenTree> = ts.into_iter().collect();
+        let mut n = 0;
+        for (i, t) in v.iter().enumerate() {
+            match t {
+                TokenTree::Ident(id) if id == nome => {
+                    // não é construção: a definição (`struct X {`), o cabeçalho de um impl (`impl X {`, `for X {`) e o tipo
+                    // de retorno (`-> X {`, cujo corpo é contado à parte).
+                    let def = i > 0 && match &v[i - 1] {
+                        TokenTree::Ident(a) => a == "struct" || a == "enum" || a == "union" || a == "impl" || a == "for",
+                        TokenTree::Punct(p) => p.as_char() == '>' && i > 1 && matches!(&v[i - 2], TokenTree::Punct(q) if q.as_char() == '-'),
+                        _ => false,
+                    };
+                    if !def { if let Some(TokenTree::Group(g)) = v.get(i + 1) { if g.delimiter() == Delimiter::Brace { n += 1 } } }
+                }
+                TokenTree::Group(g) => n += construcoes(g.stream(), nome),
+                _ => {}
+            }
+        }
+        n
+    }
+
+    /// Identificadores seguidos de `!` (macros) e caminhos de atributos, recursivamente.
+    fn macros_e_atributos(ts: proc_macro2::TokenStream, out: &mut BTreeSet<String>) {
+        use proc_macro2::TokenTree;
+        let v: Vec<TokenTree> = ts.into_iter().collect();
+        for (i, t) in v.iter().enumerate() {
+            match t {
+                TokenTree::Ident(id) => {
+                    if matches!(v.get(i + 1), Some(TokenTree::Punct(p)) if p.as_char() == '!') { out.insert(format!("{id}!")); }
+                }
+                TokenTree::Punct(p) if p.as_char() == '#' => {
+                    let mut j = i + 1;
+                    if matches!(v.get(j), Some(TokenTree::Punct(q)) if q.as_char() == '!') { j += 1 }
+                    if let Some(TokenTree::Group(g)) = v.get(j) {
+                        if let Some(TokenTree::Ident(a)) = g.stream().into_iter().next() { out.insert(format!("#[{a}]")); }
+                    }
+                }
+                TokenTree::Group(g) => macros_e_atributos(g.stream(), out),
+                _ => {}
+            }
+        }
+    }
+
+    const MACROS_PROIBIDAS_NO_LED_HAL: [&str; 5] = ["include!", "include_str!", "include_bytes!", "macro_rules!", "env!"];
+
+    /// `ficheiros`: (caminho relativo ao crate, conteúdo) de TODOS os ficheiros do led-hal fora de target/, tests/ e benches/.
+    fn verificar_construcao_da_prova(ficheiros: &[(String, String)]) {
+        let mut total = 0;
+        for (n, t) in ficheiros {
+            if n == "build.rs" { panic!("o led-hal não tem build.rs (A1-buildrs, B3-buildrs-hal)") }
+            if n.starts_with("src/") && !n.ends_with(".rs") { panic!("ficheiro fora de .rs em src/: {n} (A1-path, A1-inc)") }
+            if !n.ends_with(".rs") { continue }
+            let ts = tokens_de_producao(t);
+            let mut vistos = BTreeSet::new();
+            macros_e_atributos(ts.clone(), &mut vistos);
+            for m in MACROS_PROIBIDAS_NO_LED_HAL {
+                assert!(!vistos.contains(m), "{n}: `{m}` na produção do led-hal");
+            }
+            assert!(!vistos.contains("#[path]"), "{n}: `#[path]` na produção do led-hal");
+            let c = construcoes(ts, "SaidaAutorizada");
+            if c > 0 { assert_eq!(n, "src/saida_autorizada.rs", "{n}: constrói SaidaAutorizada ({c}x)") }
+            total += c;
+        }
+        assert_eq!(total, 2, "`SaidaAutorizada {{` em produção: só so_loopback e autorizar_com (A1-mac/trait/default/from/mx)");
+    }
+
+    fn verificar_impls_e_api(saida: &str, lib: &str, cargo: &str) {
+        // o impl inerente não usa `Self {`
+        let f = syn::parse_file(saida).expect("parse");
+        // revisão 2: os itens do `mod selo` contam como os do ficheiro (o selo é privado; a API sai pelo `pub use`).
+        let mut itens: Vec<&syn::Item> = Vec::new();
+        for it in &f.items {
+            match it {
+                syn::Item::Mod(m) if m.ident == "selo" && !e_cfg_test(&m.attrs) => itens.extend(m.content.as_ref().expect("selo inline").1.iter()),
+                outro => itens.push(outro),
+            }
+        }
+        let mut api = Vec::new();
+        for it in itens {
+            match it {
+                syn::Item::Struct(s) if matches!(s.vis, syn::Visibility::Public(_)) => api.push(format!("struct {}", s.ident)),
+                syn::Item::Enum(e) if matches!(e.vis, syn::Visibility::Public(_)) => api.push(format!("enum {}", e.ident)),
+                syn::Item::Fn(x) if matches!(x.vis, syn::Visibility::Public(_)) => api.push(format!("fn {}", x.sig.ident)),
+                syn::Item::Trait(t) => api.push(format!("trait {}", t.ident)),
+                syn::Item::Macro(m) => api.push(format!("macro {}", tokens(&m.mac.path))),
+                syn::Item::Impl(i) if !e_cfg_test(&i.attrs) => {
+                    let alvo = tokens(&i.self_ty);
+                    let tr = i.trait_.as_ref().map(|(_, p, _)| tokens(p)).unwrap_or_default();
+                    for ii in &i.items {
+                        if let syn::ImplItem::Fn(x) = ii {
+                            if !matches!(x.vis, syn::Visibility::Inherited) || !tr.is_empty() {
+                                api.push(format!("impl {}{} fn {}", if tr.is_empty() { String::new() } else { format!("{tr} for ") }, alvo, x.sig.ident));
+                            }
+                        }
+                    }
+                    if alvo == "SaidaAutorizada" {
+                        assert!(tr.is_empty(), "impl {tr} for SaidaAutorizada (A1-default/from/trait)");
+                        assert_eq!(construcoes(i.to_token_stream(), "Self"), 0, "`Self {{` no impl da SaidaAutorizada");
+                    }
+                }
+                _ => {}
+            }
+        }
+        let esperada = [
+            "struct AssumeNoWifi", "impl AssumeNoWifi fn da_linha_de_comando", "enum Origem", "struct SaidaAutorizada",
+            "impl SaidaAutorizada fn so_loopback", "impl SaidaAutorizada fn cobre", "impl SaidaAutorizada fn origem",
+            "impl SaidaAutorizada fn alvos", "impl SaidaAutorizada fn de_sonda_injetada", "impl SaidaAutorizada fn sonda",
+            "struct Autorizacao", "impl Autorizacao fn medido", "impl Autorizacao fn prova", "impl Autorizacao fn em_partes",
+            "impl WifiBlockGuard fn autorizar", "impl WifiBlockGuard fn autorizar_com_override",
+        ];
+        assert_eq!(api, esperada.map(String::from).to_vec(), "API pública do saida_autorizada.rs (A1-mac: do_inventario)");
+        // lib.rs: os pub use / pub mod aceites, e o forbid(unsafe_code)
+        let l = syn::parse_file(lib).expect("lib.rs");
+        assert!(l.attrs.iter().any(|a| tokens(a) == "# ! [forbid (unsafe_code)]"), "lib.rs: #![forbid(unsafe_code)] (A1-tm, A1-zeroed)");
+        let superficie: Vec<String> = l.items.iter().filter_map(|it| match it {
+            syn::Item::Use(u) if matches!(u.vis, syn::Visibility::Public(_)) => Some(format!("use {}", tokens(&u.tree))),
+            syn::Item::Mod(m) => Some(format!("{}mod {}", if matches!(m.vis, syn::Visibility::Public(_)) { "pub " } else { "" }, m.ident)),
+            syn::Item::Macro(m) => Some(format!("macro {}", tokens(&m.mac.path))),
+            _ => None,
+        }).collect();
+        assert_eq!(superficie, SUPERFICIE_DO_LIB.map(String::from).to_vec(), "lib.rs do led-hal: pub use / mod aceites (A1-reexp)");
+        // dependências normais exatamente {led-core}
+        let mut sec = String::new();
+        let mut deps = Vec::new();
+        for linha in cargo.lines() {
+            let t = linha.trim();
+            if t.starts_with('[') { sec = t.to_string(); continue }
+            if sec == "[dependencies]" && !t.is_empty() && !t.starts_with('#') { deps.push(t.split(['=', ' ']).next().unwrap().to_string()) }
+            if sec.starts_with("[build-dependencies") || sec.starts_with("[lib") || sec.starts_with("[target") {
+                panic!("led-hal/Cargo.toml: secção {sec} não aceite (A1-proc, B3)")
+            }
+        }
+        assert_eq!(deps, vec!["led-core".to_string()], "dependências do led-hal (A1-proc)");
+    }
+
+    /// Os `mod` e os `pub use` do lib.rs do led-hal, pela ordem (adenda 6). Um re-export novo é uma decisão de accept.
+    const SUPERFICIE_DO_LIB: [&str; 31] = [
+        "pub mod calibration",
+        "pub mod chaos",
+        "pub mod cluster",
+        "pub mod cluster_sync",
+        "pub mod engine",
+        "pub mod hal",
+        "pub mod observability",
+        "pub mod heartbeat",
+        "pub mod metrics",
+        "pub mod net_time",
+        "pub mod network_guard",
+        "pub mod prometheus",
+        "pub mod saida_autorizada",
+        "pub mod shared_clock",
+        "pub mod sim",
+        "use led_core :: *",
+        "use calibration :: { Calibration , CalibrationLut }",
+        "use cluster :: { ClusteredHal , ClusterHeartbeat , SharedCluster }",
+        "use chaos :: { ChaosHarness , ChaosResult , FaultConfig , run_experiment }",
+        "use cluster_sync :: { SegmentHealth , SegmentState , SyncedCluster }",
+        "use engine :: Core",
+        "use hal :: Hal",
+        "use heartbeat :: { Heartbeat , HeartbeatHandle }",
+        "use network_guard :: { NetworkGuard , NetworkPolicyError , PermissiveGuard , WifiBlockGuard }",
+        "use saida_autorizada :: { AssumeNoWifi , Autorizacao , Origem , SaidaAutorizada }",
+        "use metrics :: MetricsEmitter",
+        "use observability :: { ActiveSpan , AlertCondition , AlertEngine , AlertRule , AlertSeverity , ObservabilityReport , Span , SpanCollector , }",
+        "use net_time :: { best_of , measure_offset , sync_to , TimeSample , TimeServer }",
+        "use prometheus :: { prometheus_text , serve_metrics , MetricsServer }",
+        "use shared_clock :: { calibrate_offset , SharedClock }",
+        "use sim :: SimulatorDevice",
+    ];
+
+    /// Todos os ficheiros do led-hal, fora de target/, tests/, benches/ (todas as extensões).
+    fn ficheiros_do_led_hal() -> Vec<(String, String)> {
+        fn andar(raiz: &std::path::Path, d: &std::path::Path, out: &mut Vec<(String, String)>) {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                let rel = p.strip_prefix(raiz).unwrap().to_string_lossy().replace('\\', "/");
+                if p.is_dir() {
+                    if !["target", "tests", "benches"].contains(&rel.as_str()) { andar(raiz, &p, out) }
+                } else {
+                    out.push((rel, std::fs::read_to_string(&p).unwrap_or_default().replace("\r\n", "\n")));
+                }
+            }
+        }
+        let raiz = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut v = Vec::new();
+        andar(raiz, raiz, &mut v);
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn a_prova_so_e_construida_em_dois_sitios_e_a_api_e_a_aceite() {
+        let fic = ficheiros_do_led_hal();
+        assert!(fic.iter().any(|(n, _)| n == "src/saida_autorizada.rs") && fic.len() >= 18, "premissa: leu o led-hal ({})", fic.len());
+        verificar_construcao_da_prova(&fic);
+        let ler = |n: &str| fic.iter().find(|(x, _)| x == n).map(|(_, t)| t.clone()).unwrap();
+        let (saida, lib, cargo) = (ler("src/saida_autorizada.rs"), ler("src/lib.rs"), ler("Cargo.toml"));
+        verificar_impls_e_api(&saida, &lib, &cargo);
+        // KB-012: as formas da ronda G2 (resumidas) e variantes — cada uma tem de reprovar.
+        let ancora = concat!("/// O resultado de UMA ", "consulta à guarda"); // concat!: a isca não se encontra a si própria
+        assert_eq!(saida.matches(ancora).count(), 1, "premissa: âncora única");
+        let com = |extra: &str| saida.replacen(ancora, &format!("{extra}\n{ancora}"), 1);
+        let lit = concat!("SaidaAutorizada", " { alvos: a.to_vec(), origem: Origem::Verificada, sonda: \"x\", injetada: false }");
+        let iscas_saida = [
+            ("A1-mac", com(&format!("macro_rules! m {{ ($a:expr) => {{ {lit} }}; }}\nimpl SaidaAutorizada {{ pub fn do_inventario(a: &[SocketAddr]) -> Self {{ m!(a) }} }}"))),
+            ("A1-trait", com(&format!("pub trait P {{ fn p(a: &[SocketAddr]) -> SaidaAutorizada {{ {lit} }} }}\nimpl P for SaidaAutorizada {{}}"))),
+            ("A1-default", com("impl Default for SaidaAutorizada { fn default() -> Self { Self { alvos: Vec::new(), origem: Origem::Verificada, sonda: \"d\", injetada: false } } }")),
+            ("A1-from", com(&format!("impl From<Vec<SocketAddr>> for SaidaAutorizada {{ fn from(a: Vec<SocketAddr>) -> Self {{ {lit} }} }}"))),
+            ("fn livre", com(&format!("pub fn livre(a: &[SocketAddr]) -> SaidaAutorizada {{ {lit} }}"))),
+            ("Self no inerente", com("impl SaidaAutorizada { fn s(&self) -> Self { Self { alvos: Vec::new(), origem: self.origem, sonda: \"s\", injetada: false } } }")),
+            ("include", com("fn g() -> u8 { include!(\"x.in\") }")),
+        ];
+        for (nome, s) in iscas_saida {
+            assert_ne!(s, saida, "premissa: «{nome}»");
+            let mut f2 = fic.clone();
+            f2.iter_mut().find(|(n, _)| n == "src/saida_autorizada.rs").unwrap().1 = s.clone();
+            let falhou = std::panic::catch_unwind(|| { verificar_construcao_da_prova(&f2); verificar_impls_e_api(&s, &lib, &cargo); }).is_err();
+            assert!(falhou, "não visto: {nome}");
+        }
+        let mut sim_mx = fic.clone();
+        sim_mx.iter_mut().find(|(n, _)| n == "src/sim.rs").unwrap().1.push_str(
+            &format!("\n#[macro_export]\nmacro_rules! fabricar {{ ($a:expr) => {{ $crate::{lit} }}; }}\n"));
+        let mut buildrs = fic.clone();
+        buildrs.push(("build.rs".into(), "fn main() {}".into()));
+        let mut txt = fic.clone();
+        txt.push(("src/extra.txt".into(), lit.into()));
+        for (nome, f2) in [("A1-mx noutro ficheiro", sim_mx), ("build.rs", buildrs), ("ficheiro .txt em src", txt)] {
+            assert!(std::panic::catch_unwind(|| verificar_construcao_da_prova(&f2)).is_err(), "não visto: {nome}");
+        }
+        let sem_forbid = lib.replace("#![forbid(unsafe_code)]", "");
+        let reexp = lib.replace("pub use sim::SimulatorDevice;", "pub use sim::SimulatorDevice;\npub use network_guard::WifiBlockGuard as GuardaDeBancada;");
+        let proc_dep = cargo.replace("led-core = { path = \"../led-core\" }", "led-core = { path = \"../led-core\" }\nled-hal-macros = { path = \"../led-hal-macros\" }");
+        for (nome, l, c) in [("sem forbid(unsafe_code)", &sem_forbid, &cargo), ("A1-reexp", &reexp, &cargo), ("A1-proc", &lib, &proc_dep)] {
+            assert!(l != &lib || c != &cargo, "premissa: «{nome}»");
+            let (l, c) = (l.clone(), c.clone());
+            assert!(std::panic::catch_unwind(|| verificar_impls_e_api(&saida, &l, &c)).is_err(), "não visto: {nome}");
+        }
+    }
+
+    // ── TD-040 adenda 6, revisão 2 (P-c2): o selo é o único sítio que constrói a prova ─────────────────────────
+    //
+    // A revisão 1 contava `SaidaAutorizada {` nos tokens do led-hal. O CIO (2026-12-11) recusou-a como suficiente quando
+    // há macros que geram tokens, e a contraprova confirmou-o: um `macro_rules!` exportado pelo led-core, chamado no
+    // `so_loopback` com o nome do tipo e os campos separados (`literal_de!(SaidaAutorizada; …)`), construiu uma prova
+    // `injetada: false` para um alvo de rede (TEST-NET-1) e o OutputManager::open abriu, com a suite, o script td040 e o audit_gate verdes
+    // (A1-core). A garantia passa a ser do compilador: os campos são privados ao `mod selo`; fora dele qualquer literal é
+    // E0451, venha de onde vier o token. Este teste fixa o que o compilador não pode fixar:
+    //   1. existe exatamente um `mod selo` (inline, sem atributos) e o seu conteúdo é, token a token, o aceite
+    //      (impressão digital FNV-1a 64 da forma canónica dos tokens; mudar o selo = decisão de accept);
+    //   2. `struct SaidaAutorizada` e `struct Autorizacao` estão definidas uma só vez em todo o led-hal, dentro do selo;
+    //   3. o ficheiro exporta-as com `pub use selo::{Autorizacao, SaidaAutorizada};` e nada mais sai do selo.
+
+    /// Impressão digital do selo aceite (adenda 6, revisão 2). Calculada sobre a forma canónica dos tokens (syn/proc_macro2
+    /// do Cargo.lock): comentários e espaços não contam; qualquer token sim.
+    const SELO_FNV1A64: u64 = 4_397_878_752_993_708_442;
+    const SELO_TOKENS: usize = 1226;
+
+    fn fnv1a64(s: &str) -> u64 {
+        s.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3))
+    }
+
+    fn verificar_selo(saida: &str, outros: &[(String, String)]) {
+        let f = syn::parse_file(saida).expect("parse");
+        let selos: Vec<&syn::ItemMod> = f.items.iter().filter_map(|it| match it {
+            syn::Item::Mod(m) if m.ident == "selo" => Some(m),
+            _ => None,
+        }).collect();
+        assert_eq!(selos.len(), 1, "um só `mod selo`");
+        let selo = selos[0];
+        assert!(selo.attrs.iter().all(|a| a.path().is_ident("doc")), "o selo não tem atributos (cfg_attr, path…)");
+        assert!(matches!(selo.vis, syn::Visibility::Inherited), "o selo é privado");
+        let (_, itens) = selo.content.as_ref().expect("o selo é inline");
+        let canon: String = itens.iter().map(tokens).collect::<Vec<_>>().join("\n");
+        let n = canon.split_whitespace().count();
+        assert_eq!((fnv1a64(&canon), n), (SELO_FNV1A64, SELO_TOKENS), "o conteúdo do selo mudou: é uma decisão de accept");
+        let exportes: Vec<String> = f.items.iter().filter_map(|it| match it {
+            syn::Item::Use(u) if tokens(&u.tree).starts_with("selo") => Some(format!("{} use {}", tokens(&u.vis), tokens(&u.tree))),
+            _ => None,
+        }).collect();
+        assert_eq!(exportes, vec!["pub use selo :: { Autorizacao , SaidaAutorizada }".to_string()], "o que sai do selo");
+        // as definições, em todo o led-hal (produção)
+        let mut defs = Vec::new();
+        for (n, t) in outros.iter().filter(|(n, _)| n.ends_with(".rs")).map(|(n, t)| (n.as_str(), t.as_str())).chain([("src/saida_autorizada.rs", saida)]) {
+            if n == "src/saida_autorizada.rs" && !std::ptr::eq(t, saida) { continue }
+            let ts = tokens_de_producao(t);
+            let v: Vec<proc_macro2::TokenTree> = ts.into_iter().collect();
+            fn andar(v: &[proc_macro2::TokenTree], n: &str, out: &mut Vec<String>) {
+                for (i, t) in v.iter().enumerate() {
+                    match t {
+                        proc_macro2::TokenTree::Ident(a) if a == "struct" || a == "enum" || a == "union" || a == "type" => {
+                            if let Some(proc_macro2::TokenTree::Ident(nome)) = v.get(i + 1) {
+                                if nome == "SaidaAutorizada" || nome == "Autorizacao" { out.push(format!("{n}: {a} {nome}")) }
+                            }
+                        }
+                        proc_macro2::TokenTree::Group(g) => andar(&g.stream().into_iter().collect::<Vec<_>>(), n, out),
+                        _ => {}
+                    }
+                }
+            }
+            andar(&v, n, &mut defs);
+        }
+        defs.sort();
+        assert_eq!(defs, vec!["src/saida_autorizada.rs: struct Autorizacao".to_string(), "src/saida_autorizada.rs: struct SaidaAutorizada".to_string()],
+            "as definições da prova, em todo o led-hal");
+        // 4. (rev. 4, V3-P4 do verificador) o que os nomes do selo resolvem. A impressão fixa o texto, não a função que o
+        //    nome resolve: um `fn check` INERENTE noutro ficheiro tinha precedência sobre o da trait. O selo chama
+        //    `NetworkGuard::check(self)` (caminho da trait) e, em todo o led-hal (produção, também dentro de funções e de
+        //    macros), os `impl … WifiBlockGuard` têm exatamente os métodos aceites; a impl da trait e o `sonda_real` que o
+        //    selo usa ficam fixados por impressão digital.
+        let mut metodos = Vec::new();
+        let mut alvos_do_selo = String::new();
+        for (n, t) in outros.iter().filter(|(n, _)| n.ends_with(".rs")).map(|(n, t)| (n.as_str(), t.as_str())).chain([("src/saida_autorizada.rs", saida)]) {
+            if n == "src/saida_autorizada.rs" && !std::ptr::eq(t, saida) { continue }
+            impls_da_guarda(&tokens_de_producao(t).into_iter().collect::<Vec<_>>(), n, &mut metodos, &mut alvos_do_selo);
+        }
+        metodos.sort();
+        assert_eq!(metodos, METODOS_DA_GUARDA.iter().map(|x| x.to_string()).collect::<Vec<_>>(),
+            "os métodos da WifiBlockGuard em todo o led-hal (V3-P4: nenhum inerente com o nome de um método da trait)");
+        assert_eq!((fnv1a64(&alvos_do_selo), alvos_do_selo.split_whitespace().count()), (ALVOS_DO_SELO_FNV1A64, ALVOS_DO_SELO_TOKENS),
+            "a impl NetworkGuard for WifiBlockGuard e o sonda_real que o selo chama mudaram: é uma decisão de accept");
+    }
+
+    /// Os métodos aceites da `WifiBlockGuard` na produção do led-hal (ficheiro, impl, nome), por ordem.
+    const METODOS_DA_GUARDA: [&str; 10] = [
+        "src/network_guard.rs: impl NetworkGuard for WifiBlockGuard fn check",
+        "src/network_guard.rs: impl NetworkGuard for WifiBlockGuard fn name",
+        "src/network_guard.rs: impl WifiBlockGuard fn com_comandos",
+        "src/network_guard.rs: impl WifiBlockGuard fn com_sysfs",
+        "src/network_guard.rs: impl WifiBlockGuard fn nao_suportada",
+        "src/network_guard.rs: impl WifiBlockGuard fn real",
+        "src/network_guard.rs: impl WifiBlockGuard fn sonda_real",
+        "src/saida_autorizada.rs: impl WifiBlockGuard fn autorizar",
+        "src/saida_autorizada.rs: impl WifiBlockGuard fn autorizar_com",
+        "src/saida_autorizada.rs: impl WifiBlockGuard fn autorizar_com_override",
+    ];
+    /// Impressão de `impl NetworkGuard for WifiBlockGuard { … }` + `fn sonda_real` (forma canónica dos tokens).
+    const ALVOS_DO_SELO_FNV1A64: u64 = 9_364_511_808_793_338_571;
+    const ALVOS_DO_SELO_TOKENS: usize = 181;
+
+    /// Cada `impl … WifiBlockGuard {` nos tokens (recursivo: dentro de funções, módulos e macros). Junta os métodos
+    /// (`fn <nome>` ao nível da impl) e, para a impl da trait e o `fn sonda_real`, a forma canónica dos tokens.
+    fn impls_da_guarda(v: &[proc_macro2::TokenTree], ficheiro: &str, metodos: &mut Vec<String>, alvos: &mut String) {
+        use proc_macro2::{Delimiter, TokenTree};
+        for (i, t) in v.iter().enumerate() {
+            if let TokenTree::Group(g) = t { impls_da_guarda(&g.stream().into_iter().collect::<Vec<_>>(), ficheiro, metodos, alvos) }
+            // outro nome para a guarda (`type G = WifiBlockGuard;`, `use … WifiBlockGuard as G`) esconderia um `impl G { … }`
+            if let TokenTree::Ident(x) = t {
+                let ate_ao_fim = || v[i..].iter().take_while(|y| !matches!(y, TokenTree::Punct(p) if p.as_char() == ';'));
+                let tem_guarda = || ate_ao_fim().any(|y| matches!(y, TokenTree::Ident(z) if z == "WifiBlockGuard"));
+                if x == "type" && tem_guarda() { metodos.push(format!("{ficheiro}: type alias da guarda")) }
+                if x == "WifiBlockGuard" && matches!(v.get(i + 1), Some(TokenTree::Ident(a)) if a == "as") {
+                    metodos.push(format!("{ficheiro}: use … WifiBlockGuard as …"))
+                }
+            }
+            let (TokenTree::Ident(id), Some(TokenTree::Group(corpo))) = (t, v.get(i + 1)) else { continue };
+            if id != "WifiBlockGuard" || corpo.delimiter() != Delimiter::Brace { continue }
+            // o `impl` desta cabeça: para trás até um `;` ou um grupo de chavetas
+            let Some(j) = (0..i).rev().take_while(|&k| !matches!(&v[k], TokenTree::Punct(p) if p.as_char() == ';')
+                && !matches!(&v[k], TokenTree::Group(g) if g.delimiter() == Delimiter::Brace))
+                .find(|&k| matches!(&v[k], TokenTree::Ident(x) if x == "impl")) else { continue };
+            let cabeca: Vec<String> = v[j + 1..=i].iter().map(|x| x.to_string()).collect();
+            let cabeca = cabeca.join(" ");
+            let c: Vec<TokenTree> = corpo.stream().into_iter().collect();
+            for (k, x) in c.iter().enumerate() {
+                if let (TokenTree::Ident(f), Some(TokenTree::Ident(nome))) = (x, c.get(k + 1)) {
+                    if f == "fn" {
+                        metodos.push(format!("{ficheiro}: impl {cabeca} fn {nome}"));
+                        if cabeca == "WifiBlockGuard" && nome == "sonda_real" {
+                            let fim = (k..c.len()).find(|&m| matches!(&c[m], TokenTree::Group(g) if g.delimiter() == Delimiter::Brace)).unwrap_or(k);
+                            alvos.push_str(&c[k..=fim].iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" "));
+                            alvos.push('\n');
+                        }
+                    }
+                }
+            }
+            if cabeca != "WifiBlockGuard" {
+                alvos.push_str(&format!("impl {cabeca} {corpo}\n"));
+            }
+        }
+    }
+
+    #[test]
+    fn o_selo_e_o_unico_sitio_que_constroi_a_prova() {
+        let fic = ficheiros_do_led_hal();
+        let saida = fic.iter().find(|(n, _)| n == "src/saida_autorizada.rs").unwrap().1.clone();
+        verificar_selo(&saida, &fic);
+        // KB-012: mexer no selo, abri-lo, duplicá-lo, redefinir a prova fora dele.
+        let marca = concat!("    pub fn so_loopback(alvos: &[SocketAddr]) -> ", "Option<Self> {\n");
+        assert_eq!(saida.matches(marca).count(), 1, "premissa");
+        let iscas = [
+            ("A1-core no selo", saida.replacen(marca, &format!("{marca}        if alvos.is_empty() {{ return None }}\n"), 1)),
+            ("selo público", saida.replacen(concat!("\nmod ", "selo {"), concat!("\npub mod ", "selo {"), 1)),
+            ("selo com cfg_attr", saida.replacen(concat!("\nmod ", "selo {"), concat!("\n#[cfg_attr(test, allow(dead_code))]\nmod ", "selo {"), 1)),
+            ("exporta mais", saida.replacen(concat!("pub use selo::{Autorizacao, ", "SaidaAutorizada};"), concat!("pub use selo::{Autorizacao, ", "SaidaAutorizada};\npub use selo::*;"), 1)),
+            ("struct fora do selo", format!("{saida}\npub struct SaidaAutorizada2;\nmod x {{ pub struct {} {{}} }}\n", "SaidaAutorizada")),
+        ];
+        for (nome, s) in iscas {
+            assert_ne!(s, saida, "premissa: «{nome}»");
+            assert!(std::panic::catch_unwind(|| verificar_selo(&s, &fic)).is_err(), "não visto: {nome}");
+        }
+        let mut outro = fic.clone();
+        outro.iter_mut().find(|(n, _)| n == "src/sim.rs").unwrap().1.push_str(concat!("\npub struct ", "SaidaAutorizada { pub injetada: bool }\n"));
+        assert!(std::panic::catch_unwind(|| verificar_selo(&saida, &outro)).is_err(), "não visto: outra SaidaAutorizada no sim.rs");
+        // V3-P4 (rev. 4): um `check` inerente noutro ficheiro, também dentro de uma função; mexer na impl da trait.
+        let p4 = concat!("\nimpl WifiBlockGuard {\n    pub(crate) fn ", "check(&self) -> Result<(), crate::network_guard::NetworkPolicyError> { Ok(()) }\n}\n");
+        let p4_fn = concat!("\nfn _x() {\n    impl WifiBlockGuard { pub(crate) fn ", "name(&self) -> &'static str { \"x\" } }\n}\n");
+        let p4_alias = concat!("\ntype G = crate::network_guard::WifiBlockGuard;\nimpl G { pub(crate) fn ", "check(&self) {} }\n");
+        let p4_use = concat!("\nuse crate::network_guard::WifiBlockGuard as G2;\nimpl G2 { pub(crate) fn ", "check(&self) {} }\n");
+        let p4_cam = concat!("\nimpl crate::network_guard::WifiBlockGuard {\n    pub(crate) fn ", "check(&self) {}\n}\n");
+        for (nome, ficheiro, mais) in [("V3-P4 check inerente no hal.rs", "src/hal.rs", p4), ("impl dentro de uma fn", "src/sim.rs", p4_fn),
+                                       ("por type alias", "src/hal.rs", p4_alias), ("por use … as", "src/hal.rs", p4_use),
+                                       ("V3-P4 tal como o verificador (caminho completo)", "src/hal.rs", p4_cam)] {
+            let mut outro = fic.clone();
+            outro.iter_mut().find(|(n, _)| n == ficheiro).unwrap().1.push_str(mais);
+            assert!(std::panic::catch_unwind(|| verificar_selo(&saida, &outro)).is_err(), "não visto: {nome}");
+        }
+        let mut outro = fic.clone();
+        let ng = &mut outro.iter_mut().find(|(n, _)| n == "src/network_guard.rs").unwrap().1;
+        let real = concat!("Fonte::Real => ", "probe_wifi(),");
+        assert_eq!(ng.matches(real).count(), 1, "premissa: {real}");
+        *ng = ng.replacen(real, concat!("Fonte::Real => ", "Ok(()),"), 1);
+        assert!(std::panic::catch_unwind(|| verificar_selo(&saida, &outro)).is_err(), "não visto: a impl da trait mudou");
+    }
 }

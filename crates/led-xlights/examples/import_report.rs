@@ -4,6 +4,7 @@
 //! cargo run -p led-xlights --example import_report -- "/path/to/show folder"
 //! ```
 
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
 use led_xlights::{apply_fixes_to_xml, import_show_dir, import_strings};
 
 fn main() {

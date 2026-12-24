@@ -12,6 +12,7 @@
 //! conflict-free copy written by `led-xlights --fix`); the import gate refuses
 //! the original file while its 2,701 channel conflicts stand.
 
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
 use std::io::Cursor;
 use std::path::Path;
 

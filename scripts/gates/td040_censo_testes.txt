@@ -59,3 +59,15 @@ led-hal lib saida_autorizada::tests::o_token_do_override_so_nasce_do_argumento_e
 led-hal lib saida_autorizada::tests::o_token_do_override_so_nasce_no_parser_da_cli
 led-hal lib saida_autorizada::tests::os_pontos_de_decisao_da_proveniencia_tem_a_forma_exata
 led-hal lib saida_autorizada::tests::so_loopback_por_tabela
+led-hal lib saida_autorizada::tests::a_prova_so_e_construida_em_dois_sitios_e_a_api_e_a_aceite
+led-daemon-bin lib output::tests::o_open_tem_a_assinatura_concreta_e_nao_ha_prova_alternativa
+led-hal lib saida_autorizada::tests::o_selo_e_o_unico_sitio_que_constroi_a_prova
+led-daemon-bin lib testes_td040_estrutura::estrutura_atributos_e_modulos
+led-daemon-bin lib testes_td040_estrutura::forbid_unsafe_em_todas_as_raizes_de_producao
+led-daemon-bin lib testes_td040_estrutura::censo_do_unsafe
+led-daemon-bin lib testes_td040_estrutura::dependencias_do_led_hal_em_todas_as_formas
+led-daemon-bin lib testes_td040_estrutura::dependencias_diretas_fixadas
+led-daemon-bin lib testes_td040_estrutura::macros_e_atributos_fixados
+led-daemon-bin lib testes_td040_estrutura::as_emissoes_da_prova_so_sao_nomeadas_nos_sitios_aceites
+led-hal test:prova_forjada_recusada uma_prova_forjada_por_copia_de_bytes_nao_cobre_nada_e_conta_como_injetada
+led-hal test:chave_do_selo_independente a_chave_do_selo_nao_se_recupera_pelos_randomstate_seguintes_do_mesmo_thread

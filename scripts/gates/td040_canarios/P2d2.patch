@@ -1,7 +1,7 @@
 diff --git a/crates/led-protocols/src/lib.rs b/crates/led-protocols/src/lib.rs
 --- a/crates/led-protocols/src/lib.rs
 +++ b/crates/led-protocols/src/lib.rs
-@@ -49,6 +49,8 @@
+@@ -50,6 +50,8 @@
      build_art_poll, build_art_poll_reply, parse_art_poll_reply, ART_POLL_LEN, ART_POLL_REPLY_LEN,
  };
  pub use bind::bind_sender;
@@ -13,7 +13,7 @@ diff --git a/crates/led-protocols/src/lib.rs b/crates/led-protocols/src/lib.rs
 diff --git a/crates/led-daemon-bin/src/main.rs b/crates/led-daemon-bin/src/main.rs
 --- a/crates/led-daemon-bin/src/main.rs
 +++ b/crates/led-daemon-bin/src/main.rs
-@@ -36,6 +36,8 @@
+@@ -37,6 +37,8 @@
                            Por execução, só aqui — nunca por omissão nem por
                            ficheiro. NÃO desbloqueia WiFi ativo. Cada pré-voo
                            que a use (incl. cada `load` por IPC) fica no journal.
@@ -22,7 +22,7 @@ diff --git a/crates/led-daemon-bin/src/main.rs b/crates/led-daemon-bin/src/main.
      --output IP[:PORTA]   Endereço do controlador. EXIGE --profile. Aceita
                            também `proto://IP`, mas o esquema tem de CONCORDAR
                            com o protocolo do preset — o profile é que manda.
-@@ -138,6 +140,7 @@
+@@ -139,6 +141,7 @@
              "--assume-no-wifi" => {
                  cfg.assume_no_wifi = led_daemon_bin::preflight::AssumeNoWifi::da_linha_de_comando(&[a])
              }

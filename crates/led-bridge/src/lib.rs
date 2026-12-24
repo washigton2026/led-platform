@@ -23,6 +23,7 @@
 //! - [`SimLoop`] — a fully-synthetic, hardware-free live loop for tests and CI:
 //!   sine + beat impulse → `audio_core::Analyzer` → adapt → `AudioShare` → effects.
 
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
 pub mod adapter;
 pub mod bridge;
 pub mod sim;

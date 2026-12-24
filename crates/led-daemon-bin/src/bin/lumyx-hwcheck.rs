@@ -16,6 +16,7 @@
 //! linha do relatório diz `PASS`. Ver [`led_daemon_bin::hwcheck`].
 
 // TD-040 (accept v4): os sockets só abrem nos pontos autorizados; o gate conta cada `expect`.
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
 #![deny(clippy::disallowed_types, clippy::disallowed_methods)]
 
 use led_core::{LogicalFrame, PixelColor};

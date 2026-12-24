@@ -8,6 +8,7 @@
 //! the key out-of-band — closing the red-team finding that unpinned verify
 //! trusts the key embedded in the blob.
 
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
 use led_show_recorder::replay::ReplayManifest;
 use led_show_recorder::signing::ShowSigner;
 use led_show_recorder::ShowReader;

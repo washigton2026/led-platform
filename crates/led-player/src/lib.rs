@@ -11,6 +11,7 @@
 //!   without sleeping (for tests and integrity re-checks).
 //! - The player is NOT a hot path: sleeping between frames is deliberate.
 
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
 use std::time::Duration;
 
 pub mod stream;

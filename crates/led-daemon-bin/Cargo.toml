@@ -25,6 +25,10 @@ led-show-recorder = { path = "../led-show-recorder" }
 # Só testes; as mesmas versões e features do led-hal, já no Cargo.lock.
 syn = { version = "2", features = ["full", "visit", "extra-traits"] }
 quote = "1"
+# TD-040 adenda 6: contagem ao nível dos tokens. Já no Cargo.lock (transitivo).
+proc-macro2 = "1"
+# TD-040 adenda 6, revisão 3 (P-c3): leitura completa dos Cargo.toml (requisito D). Já no Cargo.lock (transitivo).
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 
 [lib]
 name = "led_daemon_bin"

@@ -11,6 +11,7 @@
 //! **Não toca em nenhum artefato de show.** `robot_sequence.lumyx` / `show.lumyx` e seus
 //! hashes de verificação ficam intocados — este exemplo só escreve o próprio GIF.
 
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
 use std::fs::File;
 
 use led_core::PixelColor;

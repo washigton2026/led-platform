@@ -903,8 +903,10 @@ dependencies = [
  "led-player",
  "led-protocols",
  "led-show-recorder",
+ "proc-macro2",
  "quote",
  "syn 2.0.117",
+ "toml_edit",
 ]
 
 [[package]]
@@ -926,6 +928,7 @@ name = "led-hal"
 version = "0.1.0"
 dependencies = [
  "led-core",
+ "proc-macro2",
  "quote",
  "syn 2.0.117",
 ]
