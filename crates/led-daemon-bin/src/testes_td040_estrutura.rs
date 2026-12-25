@@ -1,4 +1,4 @@
-// TD-040 adenda 6, revisões 3 a 9 (P-c3 a P-c9): o que o compilador compila é o que os gates leem; nenhum `unsafe` fora do
+// TD-040 adenda 6, revisões 3 a 10 (P-c3 a P-c10): o que o compilador compila é o que os gates leem; nenhum `unsafe` fora do
 // censo; dependências do led-hal em todas as formas do Cargo.
 //
 // A revisão 2 (selo) foi julgada NÃO APTA pelo verificador independente (2026-12-13), com dois caminhos de classe (a)
@@ -39,8 +39,18 @@ type Declaracoes = Vec<(String, String, Vec<String>)>;
 /// (dependência, [(chave, valor textual)]) de uma tabela de dependências.
 type DepsLidas = Vec<(String, Vec<(String, Option<String>)>)>;
 
+/// (rev. 10, P-c10; CI do #79 em c06de5a, job windows-2025) Em Windows o `canonicalize` devolve a forma verbatim
+/// (`\\?\D:\…`) e o cargo devolve `D:\…`: o `strip_prefix` entre as duas falha. A raiz usa sempre a forma do cargo.
+fn sem_verbatim(p: &str) -> &str {
+    match p.strip_prefix(r"\\?\") {
+        Some(r) if r.as_bytes().get(1) == Some(&b':') => r,
+        _ => p,
+    }
+}
+
 fn raiz() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+    let r = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    PathBuf::from(sem_verbatim(r.to_str().expect("a raiz do repo é UTF-8")))
 }
 
 fn rel(p: &Path) -> String {
@@ -664,6 +674,9 @@ fn dependencias_do_led_hal_em_todas_as_formas() {
     let tudo = cargo(&["tree", "--workspace", "-e", "normal,build,dev", "--target", "all", "--prefix", "none", "--offline", "--locked"]);
     let fecho_aceite = std::fs::read_to_string(raiz().join("scripts/gates/td040_fecho_daemon.txt")).expect("td040_fecho_daemon.txt");
     verificar_grafo(&tomls, &tudo, &arvore_daemon, &fecho_aceite);
+    // P-c10: só a forma verbatim com letra de unidade muda; UNC e caminhos normais ficam como estão
+    assert_eq!(sem_verbatim(r"\\?\D:\a\b"), r"D:\a\b");
+    for igual in [r"D:\a\b", "/a/b", r"\\?\UNC\s\p"] { assert_eq!(sem_verbatim(igual), igual); }
     let r = raiz().display().to_string();
     // a forma do Windows (`\`, prefixo `\\?\`) de um membro é aceite, não é um vermelho de base (V4 da rev5)
     let win = format!("{tudo}led-core v0.1.0 (\\\\?\\{}\\crates\\led-core)\n", r.replace('/', "\\"));
