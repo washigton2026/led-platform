@@ -158,7 +158,7 @@ echo "release: prova_injetada_recusada e a_proveniencia_vem_da_fonte_e_nao_do_no
 # ── E. (adenda 5, P-b) censo: os testes do TD-040 estão compilados e listados ─────────────────────────────────────
 CENSO=scripts/gates/td040_censo_testes.txt
 esperados=$(grep -v '^#' "$CENSO" | grep -c . || true)
-if [ "$esperados" -lt 68 ]; then falha "E: o censo tem $esperados nomes (piso 68)."; fi
+if [ "$esperados" -lt 69 ]; then falha "E: o censo tem $esperados nomes (piso 69)."; fi
 falta=0
 while read -r pac alvo; do
   if [ "$alvo" = lib ]; then sel=(--lib); else sel=(--test "${alvo#test:}"); fi

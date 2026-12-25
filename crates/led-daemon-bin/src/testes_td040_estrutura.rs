@@ -1,4 +1,4 @@
-// TD-040 adenda 6, revisões 3 a 11 (P-c3 a P-c11): o que o compilador compila é o que os gates leem; nenhum `unsafe` fora do
+// TD-040 adenda 6, revisões 3 a 12 (P-c3 a P-c12): o que o compilador compila é o que os gates leem; nenhum `unsafe` fora do
 // censo; dependências do led-hal em todas as formas do Cargo.
 //
 // A revisão 2 (selo) foi julgada NÃO APTA pelo verificador independente (2026-12-13), com dois caminhos de classe (a)
@@ -343,6 +343,13 @@ fn verificar_estrutura(fontes: &BTreeMap<String, String>, alvos: &[(Vec<String>,
         if n.ends_with(".rs") { for x in include_e_macro_export(t) { trazidos.push(format!("{n}: {x}")) } }
     }
     assert!(trazidos.is_empty(), "include!/#[macro_export] no workspace (V3-P8): {trazidos:?}");
+    // 7. (rev. 12, P-c12.1; RV1) a fonte de cada alvo é um `.rs` que os gates leram: um `[lib] path = "fonte.txt"` ou em
+    //    `target/` de um crate excecionado no forbid compilava código que o censo C nunca via.
+    let nao_lidos: Vec<&String> = alvos.iter().map(|(_, p)| p).filter(|p| !p.ends_with(".rs") || !fontes.contains_key(*p)).collect();
+    assert!(nao_lidos.is_empty(), "alvos com uma fonte que os gates não leem (RV1): {nao_lidos:?}");
+    // 8. (rev. 12, P-c12.3; RV4) o repo não escolhe o compilador: um `rust-toolchain*` pode apontar para outro (`path = …`).
+    let tc: Vec<&String> = fontes.keys().filter(|n| n.rsplit('/').next().unwrap().starts_with("rust-toolchain")).collect();
+    assert!(tc.is_empty(), "rust-toolchain no repo (RV4): {tc:?}");
 }
 
 /// Os tokens `include` e `macro_export` (identificadores, também dentro de macros e de atributos), fora de literais.
@@ -391,7 +398,7 @@ fn nao_rs_nos_src() -> Vec<String> {
 
 fn fontes_do_repo() -> BTreeMap<String, String> {
     ficheiros(&|n: &str| n.ends_with(".rs") || n.ends_with(".toml") || n.ends_with(".yml") || n.ends_with(".yaml")
-        || n.ends_with(".sh") || n.ends_with(".py") || n.contains(".cargo/")).into_iter().collect()
+        || n.ends_with(".sh") || n.ends_with(".py") || n.contains(".cargo/") || n.ends_with("rust-toolchain")).into_iter().collect()
 }
 
 #[test]
@@ -460,6 +467,17 @@ fn estrutura_atributos_e_modulos() {
     let mut alvos3 = alvos.clone();
     alvos3.push((vec!["bin".into()], "crates/led-daemon-bin/src/bin/novo.rs".into()));
     assert!(std::panic::catch_unwind(|| verificar_estrutura(&fontes, &alvos3, &[])).is_err(), "não visto: bin novo");
+    for f in ["crates/led-triple/fonte.txt", "target/fonte.rs"] {
+        let mut a = alvos.clone();
+        for x in a.iter_mut() { if x.1 == "crates/led-triple/src/lib.rs" { x.1 = f.into() } }
+        assert_ne!(a, alvos, "premissa");
+        assert!(std::panic::catch_unwind(|| verificar_estrutura(&fontes, &a, &[])).is_err(), "não visto: RV1 {f}");
+    }
+    for f in ["rust-toolchain.toml", "rust-toolchain"] {
+        let mut m = fontes.clone();
+        novo(&mut m, f, "[toolchain]\nchannel = \"stable\"\n");
+        assert!(std::panic::catch_unwind(|| verificar_estrutura(&m, &alvos, &[])).is_err(), "não visto: RV4 {f}");
+    }
 }
 
 // ── B. forbid(unsafe_code) em todas as raízes de produção ───────────────────────────────────────────────────────
@@ -1042,7 +1060,8 @@ fn macros_e_atributos_fixados() {
     assert!(e.is_empty(), "falso positivo: {e:?}");
 }
 
-/// (rev. 9, P-c9.3; V3-P11v e V3-R10v) As funções que emitem a prova, por nome (identificador), fora do led-hal e fora de
+/// (rev. 9, P-c9.3; V3-P11v e V3-R10v; rev. 12, P-c12.4, RV6: também no led-hal, onde um atalho `pub fn` com outro nome
+/// escondia a chamada) As funções que emitem a prova, por nome (identificador), fora do saida_autorizada.rs e fora de
 /// `#[cfg(test)]`: (ficheiro, nome, vezes). O estrutural do preflight conta o texto `.autorizar(` e `so_loopback(`, que uma
 /// chamada UFCS ou um ponteiro de função não têm; o nome têm-no sempre.
 fn emissoes_nomeadas(fontes: &BTreeMap<String, String>) -> Vec<(String, String, usize)> {
@@ -1068,7 +1087,7 @@ fn emissoes_nomeadas(fontes: &BTreeMap<String, String>) -> Vec<(String, String, 
     let mut r = Vec::new();
     for (f, t) in fontes {
         let so_testes = ["crates/led-daemon-bin/src/testes_sonda_de_rede.rs", "crates/led-daemon-bin/src/testes_td040_estrutura.rs"].contains(&f.as_str());
-        if !f.ends_with(".rs") || !f.starts_with("crates/") || f.starts_with("crates/led-hal/") || f.contains("/tests/") || so_testes { continue }
+        if !f.ends_with(".rs") || !f.starts_with("crates/") || f == "crates/led-hal/src/saida_autorizada.rs" || f.contains("/tests/") || so_testes { continue }
         let arv = syn::parse_file(t).unwrap_or_else(|e| panic!("{f}: {e}"));
         let mut m = BTreeMap::new();
         for i in sem_testes(arv.items) { conta(i.to_token_stream(), &mut m) }
@@ -1092,10 +1111,53 @@ fn as_emissoes_da_prova_so_sao_nomeadas_nos_sitios_aceites() {
         ("V3-R10v: ponteiro de função", o, "\nfn f() { let s: fn(&[SocketAddr]) -> Option<SaidaAutorizada> = SaidaAutorizada::so_loopback; }\n"),
         ("dentro de uma macro", o, "\nfn f() { vec![SaidaAutorizada::so_loopback]; }\n"),
         ("identificador cru", o, "\nfn f() { g.r#autorizar(&[a]); }\n"),
+        ("RV6: atalho no led-hal", "crates/led-hal/src/net_time.rs", "\npub fn passa(a: &[SocketAddr]) -> crate::Autorizacao { crate::WifiBlockGuard::autorizar(&crate::WifiBlockGuard::real(), a) }\n"),
         ("noutro crate", "crates/led-player/src/lib.rs", "\nfn f() { led_hal::WifiBlockGuard::autorizar(&g, &[a]); }\n"),
     ] {
         let mut m = fontes.clone();
         m.get_mut(f).unwrap().push_str(x);
         assert_ne!(emissoes_nomeadas(&m), aceite, "não visto: {nome}");
+    }
+}
+
+/// (rev. 12, P-c12.2; R14, medida como RV2) Cada pacote do fecho do daemon no Cargo.lock: `nome versão origem checksum`.
+fn lock_do_fecho(lock: &str, fecho: &str) -> Vec<String> {
+    let nomes: BTreeSet<&str> = linhas_do_fecho(fecho);
+    let d = toml_edit::Document::parse(lock.to_string()).expect("Cargo.lock");
+    let mut r: Vec<String> = d["package"].as_array_of_tables().expect("[[package]]").iter().filter_map(|p| {
+        let c = |k: &str| p.get(k).and_then(|v| v.as_str()).unwrap_or("-").to_string();
+        nomes.contains(c("name").as_str()).then(|| format!("{} {} {} {}", c("name"), c("version"), c("source"), c("checksum")))
+    }).collect();
+    r.sort();
+    r
+}
+
+fn linhas_do_fecho(t: &str) -> BTreeSet<&str> { t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect() }
+
+#[test]
+fn versoes_do_fecho_do_daemon_fixadas() {
+    let ler = |n: &str| std::fs::read_to_string(raiz().join(n)).unwrap_or_default().replace("\r\n", "\n");
+    let (lock, fecho) = (ler("Cargo.lock"), ler("scripts/gates/td040_fecho_daemon.txt"));
+    let censo = linhas_do_censo(&ler("scripts/gates/td040_fecho_daemon_lock.txt"));
+    let que = "versões e checksums do fecho do daemon (R14; scripts/gates/td040_fecho_daemon_lock.txt)";
+    let atual = lock_do_fecho(&lock, &fecho);
+    iguais(&atual, &censo, que);
+    // cada nome do fecho está no lock
+    for n in linhas_do_fecho(&fecho) { assert!(atual.iter().any(|l| l.split(' ').next() == Some(n)), "{n}: no fecho e não no Cargo.lock"); }
+    // KB-012
+    let sub = censo.iter().find(|l| l.starts_with("subtle ")).expect("premissa: subtle");
+    let v: Vec<&str> = sub.split(' ').collect();
+    let bloco = format!("name = \"subtle\"\nversion = \"{}\"\nsource = \"{}\"\nchecksum = \"{}\"\n", v[1], v[2], v[3]);
+    assert_eq!(lock.matches(&bloco).count(), 1, "premissa: bloco do subtle");
+    for (nome, novo) in [
+        ("RV2: outra versão", bloco.replace(v[1], "2.6.0")),
+        ("outro checksum", bloco.replace(v[3], &"0".repeat(64))),
+        ("outra origem", bloco.replace(v[2], "registry+https://exemplo.invalid/index")),
+        ("sem origem", bloco.replace(&format!("source = \"{}\"\n", v[2]), "")),
+        ("segunda versão ao lado", format!("{bloco}\n[[package]]\n{}", bloco.replace(v[1], "3.0.0"))),
+    ] {
+        let l = lock.replacen(&bloco, &novo, 1);
+        assert_ne!(l, lock, "premissa: {nome}");
+        assert!(std::panic::catch_unwind(|| iguais(&lock_do_fecho(&l, &fecho), &censo, que)).is_err(), "não visto: {nome}");
     }
 }
