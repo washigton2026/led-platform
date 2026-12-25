@@ -1,4 +1,4 @@
-// TD-040 adenda 6, revisões 3 a 10 (P-c3 a P-c10): o que o compilador compila é o que os gates leem; nenhum `unsafe` fora do
+// TD-040 adenda 6, revisões 3 a 11 (P-c3 a P-c11): o que o compilador compila é o que os gates leem; nenhum `unsafe` fora do
 // censo; dependências do led-hal em todas as formas do Cargo.
 //
 // A revisão 2 (selo) foi julgada NÃO APTA pelo verificador independente (2026-12-13), com dois caminhos de classe (a)
@@ -669,9 +669,12 @@ fn verificar_dependencias(tomls: &BTreeMap<String, String>, arvore: &str, arvore
 fn dependencias_do_led_hal_em_todas_as_formas() {
     let tomls: BTreeMap<String, String> = ficheiros(&|n: &str| n.ends_with("Cargo.toml")).into_iter().collect();
     let arvore = cargo(&["tree", "-p", "led-hal", "-e", "normal,build", "--depth", "1", "--target", "all", "--prefix", "none", "--offline", "--locked"]);
-    let arvore_daemon = cargo(&["tree", "-p", "led-daemon-bin", "-e", "normal,build", "--target", "all", "--prefix", "none", "--offline", "--locked"]);
+    // (rev. 11, P-c11; CI do #79 em 40cfcc5, sem cache) estas duas sem `--offline`: `--target all` lê os manifestos dos crates
+    // de outras plataformas (p. ex. fiat-crypto), que o build desta não descarregou. O `--locked` e os checksums do
+    // Cargo.lock mantêm-se; sem rede e sem cache o teste reprova (falha fechada).
+    let arvore_daemon = cargo(&["tree", "-p", "led-daemon-bin", "-e", "normal,build", "--target", "all", "--prefix", "none", "--locked"]);
     verificar_dependencias(&tomls, &arvore, &arvore_daemon);
-    let tudo = cargo(&["tree", "--workspace", "-e", "normal,build,dev", "--target", "all", "--prefix", "none", "--offline", "--locked"]);
+    let tudo = cargo(&["tree", "--workspace", "-e", "normal,build,dev", "--target", "all", "--prefix", "none", "--locked"]);
     let fecho_aceite = std::fs::read_to_string(raiz().join("scripts/gates/td040_fecho_daemon.txt")).expect("td040_fecho_daemon.txt");
     verificar_grafo(&tomls, &tudo, &arvore_daemon, &fecho_aceite);
     // P-c10: só a forma verbatim com letra de unidade muda; UNC e caminhos normais ficam como estão
