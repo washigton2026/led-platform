@@ -1,4 +1,4 @@
-// TD-040 adenda 6, revisões 3 a 12 (P-c3 a P-c12): o que o compilador compila é o que os gates leem; nenhum `unsafe` fora do
+// TD-040 adenda 6, revisões 3 a 13 (P-c3 a P-c13): o que o compilador compila é o que os gates leem; nenhum `unsafe` fora do
 // censo; dependências do led-hal em todas as formas do Cargo.
 //
 // A revisão 2 (selo) foi julgada NÃO APTA pelo verificador independente (2026-12-13), com dois caminhos de classe (a)
@@ -1159,5 +1159,672 @@ fn versoes_do_fecho_do_daemon_fixadas() {
         let l = lock.replacen(&bloco, &novo, 1);
         assert_ne!(l, lock, "premissa: {nome}");
         assert!(std::panic::catch_unwind(|| iguais(&lock_do_fecho(&l, &fecho), &censo, que)).is_err(), "não visto: {nome}");
+    }
+}
+
+// ── G. (rev. 13) a superfície de rede: quem, no fecho do daemon, chega a um socket ─────────────────────────────
+
+/// (rev. 13, P-c13.1; B1-const da G2) As sementes: os tipos de socket e a resolução de nomes (que envia DNS).
+const SEMENTES_DE_REDE: [&str; 7] = ["UdpSocket", "TcpStream", "TcpListener", "socket2", "to_socket_addrs", "ToSocketAddrs", "lookup_host"];
+
+/// (rev. 13, P-c13.5; N6) O que um módulo `net` tem que não abre nada: endereços e portas.
+const NET_INOFENSIVO: [&str; 8] = ["SocketAddr", "SocketAddrV4", "SocketAddrV6", "IpAddr", "Ipv4Addr", "Ipv6Addr", "AddrParseError", "self"];
+
+/// Tudo o que um ficheiro vai buscar a um módulo `net` (std, tokio ou outro), por caminho ou por `use`, e que não é um
+/// endereço: conta como semente sem estar escrito em `SEMENTES_DE_REDE` (um `tokio::net::TcpSocket` não estava). Um glob
+/// ou um `net as x` esconderiam o nome: reprovam.
+fn nomes_de_net(f: &str, ts: proc_macro2::TokenStream, out: &mut BTreeSet<String>) {
+    use proc_macro2::TokenTree as T;
+    let p = |t: Option<&T>, c: char| matches!(t, Some(T::Punct(p)) if p.as_char() == c);
+    let v: Vec<T> = ts.into_iter().collect();
+    let mut um = |x: &T| match x {
+        T::Ident(n) => { let n = n.to_string().trim_start_matches("r#").to_string(); if !NET_INOFENSIVO.contains(&n.as_str()) { out.insert(n); } }
+        T::Punct(q) if q.as_char() == '*' => panic!("{f}: `net::*` esconde o que é usado (N6)"),
+        _ => {}
+    };
+    for (i, t) in v.iter().enumerate() {
+        if !matches!(t, T::Ident(n) if n.to_string().trim_start_matches("r#") == "net") { continue }
+        // `net as u8` é a conversão de uma variável (o artnet.rs tem uma); qualquer outro `net as` é um módulo renomeado
+        let numero = matches!(v.get(i + 2), Some(T::Ident(a)) if ["u8", "u16", "u32", "u64", "usize", "i32"].contains(&a.to_string().as_str()));
+        assert!(numero || !matches!(v.get(i + 1), Some(T::Ident(a)) if a == "as"), "{f}: `net as …` esconde o que é usado (N6)");
+        if !(p(v.get(i + 1), ':') && p(v.get(i + 2), ':')) { continue }
+        match v.get(i + 3) {
+            // `net::{A, b::C, self as x}`: o primeiro nome de cada parte, e um `self as` reprova
+            Some(T::Group(g)) => {
+                let d: Vec<T> = g.stream().into_iter().collect();
+                for (k, x) in d.iter().enumerate() {
+                    if k == 0 || p(d.get(k - 1), ',') { um(x) }
+                    assert!(!(matches!(x, T::Ident(a) if a == "self") && matches!(d.get(k + 1), Some(T::Ident(a)) if a == "as")), "{f}: `net::{{self as …}}` (N6)");
+                }
+            }
+            Some(x) => um(x),
+            None => {}
+        }
+    }
+    for t in v { if let T::Group(g) = t { nomes_de_net(f, g.stream(), out) } }
+}
+
+/// As sementes: as escritas e as que os ficheiros de produção do fecho vão buscar a um módulo `net`.
+fn sementes(fontes: &BTreeMap<String, String>, fecho: &str) -> BTreeSet<String> {
+    let mut s: BTreeSet<String> = SEMENTES_DE_REDE.iter().map(|x| x.to_string()).collect();
+    for c in crates_do_fecho(fontes, fecho) {
+        for (f, t) in fontes.iter().filter(|(f, _)| f.starts_with(&format!("crates/{c}/src/")) && f.ends_with(".rs")) {
+            for i in itens_de_producao(syn::parse_file(t).unwrap_or_else(|e| panic!("{f}: {e}")).items) { nomes_de_net(f, sem_doc(i.to_token_stream()), &mut s) }
+        }
+    }
+    for (f, ts) in producao_do_daemon(fontes) { nomes_de_net(&f, ts, &mut s) }
+    s
+}
+
+/// Um nome de topo (fn, const, static, type, trait, macro, `use … as`, ou um tipo com os seus `impl`): os identificadores
+/// que menciona e, por item, (ficheiro, descrição, tokens sem documentação).
+#[derive(Default)]
+struct NoDeRede {
+    idents: BTreeSet<String>,
+    itens: Vec<(String, String, String)>,
+}
+
+/// Os identificadores de uns tokens, a qualquer profundidade (macros e atributos incluídos), sem `r#`.
+fn identificadores(ts: proc_macro2::TokenStream, out: &mut Vec<String>) {
+    for t in ts {
+        match t {
+            proc_macro2::TokenTree::Group(g) => identificadores(g.stream(), out),
+            proc_macro2::TokenTree::Ident(i) => out.push(i.to_string().trim_start_matches("r#").to_string()),
+            _ => {}
+        }
+    }
+}
+
+/// O item sem os `#[doc = …]`: mexer num comentário não é mexer na rede.
+fn sem_doc(ts: proc_macro2::TokenStream) -> proc_macro2::TokenStream {
+    use proc_macro2::{Group, TokenStream, TokenTree as T};
+    let v: Vec<T> = ts.into_iter().collect();
+    let mut o = Vec::new();
+    let mut i = 0;
+    while i < v.len() {
+        if matches!(&v[i], T::Punct(p) if p.as_char() == '#') {
+            let k = if matches!(v.get(i + 1), Some(T::Punct(p)) if p.as_char() == '!') { i + 2 } else { i + 1 };
+            if let Some(T::Group(g)) = v.get(k) {
+                let d: Vec<T> = g.stream().into_iter().take(2).collect();
+                if matches!(d.as_slice(), [T::Ident(a), T::Punct(b)] if a == "doc" && b.as_char() == '=') { i = k + 1; continue }
+            }
+        }
+        o.push(match &v[i] { T::Group(g) => T::Group(Group::new(g.delimiter(), sem_doc(g.stream()))), t => t.clone() });
+        i += 1;
+    }
+    TokenStream::from_iter(o)
+}
+
+/// Os itens de um ficheiro, fora de `#[cfg(test)]` (só essa forma exata; qualquer outro `cfg` conta como produção).
+fn itens_de_producao(itens: Vec<syn::Item>) -> Vec<syn::Item> {
+    fn de_teste(i: &syn::Item) -> bool {
+        // os atributos externos vêm à cabeça dos tokens do item
+        let v: Vec<proc_macro2::TokenTree> = sem_doc(i.to_token_stream()).into_iter().collect();
+        v.chunks(2).take_while(|c| c.len() == 2 && c[0].to_string() == "#" && matches!(c[1], proc_macro2::TokenTree::Group(_)))
+            .any(|c| c[1].to_string().replace(' ', "") == "[cfg(test)]")
+    }
+    itens.into_iter().filter(|i| !de_teste(i)).map(|i| match i {
+        syn::Item::Mod(mut m) => { m.content = m.content.map(|(b, v)| (b, itens_de_producao(v))); syn::Item::Mod(m) }
+        outro => outro,
+    }).collect()
+}
+
+fn nos_de_rede(ficheiro: &str, itens: &[syn::Item], nos: &mut BTreeMap<String, NoDeRede>) {
+    fn renomes(t: &syn::UseTree, out: &mut Vec<(String, String)>) {
+        match t {
+            syn::UseTree::Path(p) => renomes(&p.tree, out),
+            syn::UseTree::Rename(r) => out.push((r.ident.to_string(), r.rename.to_string())),
+            syn::UseTree::Group(g) => for x in &g.items { renomes(x, out) },
+            _ => {}
+        }
+    }
+    let mut por = |nome: String, desc: String, ts: proc_macro2::TokenStream| {
+        let n = nos.entry(nome.trim_start_matches("r#").to_string()).or_default();
+        let ts = sem_doc(ts);
+        let mut ids = Vec::new();
+        identificadores(ts.clone(), &mut ids);
+        n.idents.extend(ids);
+        n.itens.push((ficheiro.to_string(), desc, ts.to_string()));
+    };
+    let mut dentro = Vec::new();
+    for i in itens {
+        let ts = i.to_token_stream();
+        match i {
+            syn::Item::Fn(x) => por(x.sig.ident.to_string(), format!("fn {}", x.sig.ident), ts),
+            syn::Item::Const(x) => por(x.ident.to_string(), format!("const {}", x.ident), ts),
+            syn::Item::Static(x) => por(x.ident.to_string(), format!("static {}", x.ident), ts),
+            syn::Item::Type(x) => por(x.ident.to_string(), format!("type {}", x.ident), ts),
+            syn::Item::Struct(x) => por(x.ident.to_string(), format!("struct {}", x.ident), ts),
+            syn::Item::Enum(x) => por(x.ident.to_string(), format!("enum {}", x.ident), ts),
+            syn::Item::Union(x) => por(x.ident.to_string(), format!("union {}", x.ident), ts),
+            syn::Item::Trait(x) => por(x.ident.to_string(), format!("trait {}", x.ident), ts),
+            syn::Item::Impl(x) => {
+                // o nome do tipo; um tipo que não é um caminho simples (`&T`, `[T; N]`) fica com os seus tokens
+                let tipo = match &*x.self_ty { syn::Type::Path(p) => p.path.segments.last().unwrap().ident.to_string(), t => tokens(t) };
+                let trt = x.trait_.as_ref().map(|(_, p, _)| format!("{} for ", tokens(p).replace(' ', ""))).unwrap_or_default();
+                let cab = { let mut c = x.clone(); c.items.clear(); c.to_token_stream() };
+                por(tipo.clone(), format!("impl {trt}{tipo}"), cab);
+                for m in &x.items {
+                    let nome = match m {
+                        syn::ImplItem::Fn(f) => format!("fn {}", f.sig.ident),
+                        syn::ImplItem::Const(c) => format!("const {}", c.ident),
+                        syn::ImplItem::Type(t) => format!("type {}", t.ident),
+                        outro => format!("item #{:016x}", fnv1a64(&tokens(outro))),
+                    };
+                    por(tipo.clone(), format!("impl {trt}{tipo}::{nome}"), m.to_token_stream());
+                }
+            }
+            syn::Item::Use(u) => {
+                let mut r = Vec::new();
+                renomes(&u.tree, &mut r);
+                for (de, para) in r { por(para.clone(), format!("use {de} as {para}"), ts.clone()) }
+            }
+            syn::Item::Mod(m) => { if let Some((_, v)) = &m.content { dentro.push(v) } }
+            syn::Item::Macro(m) if m.ident.is_some() => { let n = m.ident.as_ref().unwrap(); por(n.to_string(), format!("macro_rules {n}"), ts) }
+            // `thread_local! { static X … }` e o que o syn não estrutura: cada nome declarado lá dentro é um nó
+            outro => {
+                let mut ids = Vec::new();
+                identificadores(ts.clone(), &mut ids);
+                let chave = format!("item #{:016x}", fnv1a64(&sem_doc(ts.clone()).to_string()));
+                for w in ids.windows(2).filter(|w| ["static", "const", "fn", "type", "struct", "enum", "trait", "as"].contains(&w[0].as_str())) {
+                    por(w[1].clone(), format!("{chave} {}", w[1]), ts.clone());
+                }
+                por(chave.clone(), chave, tokens(outro).parse().unwrap());
+            }
+        }
+    }
+    for v in dentro { nos_de_rede(ficheiro, v, nos) }
+}
+
+/// Os crates do workspace no fecho do daemon, sem o próprio daemon.
+fn crates_do_fecho(fontes: &BTreeMap<String, String>, fecho: &str) -> Vec<String> {
+    linhas_do_fecho(fecho).into_iter().filter(|n| *n != "led-daemon-bin" && fontes.contains_key(&format!("crates/{n}/Cargo.toml"))).map(String::from).collect()
+}
+
+/// Os nomes das dependências do daemon que chegam a um socket: mencionam uma semente, ou outro nome que lá chega (ponto fixo).
+fn rede_das_dependencias(fontes: &BTreeMap<String, String>, alvos: &[(Vec<String>, String)], fecho: &str) -> BTreeMap<String, NoDeRede> {
+    let mut nos = BTreeMap::new();
+    for c in crates_do_fecho(fontes, fecho) {
+        let raizes: Vec<String> = alvos.iter().filter(|(k, p)| k.iter().any(|x| x == "lib") && p.starts_with(&format!("crates/{c}/"))).map(|(_, p)| p.clone()).collect();
+        assert_eq!(raizes.len(), 1, "{c}: uma raiz lib");
+        for f in alcancaveis(&raizes, fontes).0 {
+            let t = fontes.get(&f).unwrap_or_else(|| panic!("{f}: módulo declarado que os gates não leem"));
+            let a = syn::parse_file(t).unwrap_or_else(|e| panic!("{f}: {e}"));
+            nos_de_rede(&f, &itens_de_producao(a.items), &mut nos);
+        }
+    }
+    let mut chega = sementes(fontes, fecho);
+    loop {
+        let novos: Vec<String> = nos.iter().filter(|(n, x): &(&String, &NoDeRede)| !chega.contains(*n) && x.idents.iter().any(|i| i != *n && chega.contains(i)))
+            .map(|(n, _)| n.clone()).collect();
+        if novos.is_empty() { break }
+        chega.extend(novos);
+    }
+    nos.retain(|n, _| chega.contains(n));
+    nos
+}
+
+fn censo_da_rede(tipo: &str) -> Vec<String> {
+    let t = std::fs::read_to_string(raiz().join("scripts/gates/td040_censo_rede.txt")).unwrap_or_default().replace("\r\n", "\n");
+    linhas_do_censo(&t).into_iter().filter(|l| l.starts_with(&format!("{tipo}\t"))).collect()
+}
+
+/// Ordenadas, e uma linha repetida leva o nº da ocorrência: um segundo item com o mesmo nome (num `mod` inline) não se esconde
+/// atrás do primeiro.
+fn numeradas(mut r: Vec<String>) -> Vec<String> {
+    r.sort();
+    let mut n = 1;
+    for i in 1..r.len() {
+        n = if r[i] == r[i - 1].split("\t×").next().unwrap() { n + 1 } else { 1 };
+        if n > 1 { r[i] = format!("{}\t×{n}", r[i]) }
+    }
+    r
+}
+
+fn linhas_da_superficie(nos: &BTreeMap<String, NoDeRede>) -> Vec<String> {
+    numeradas(nos.values().flat_map(|n| n.itens.iter().map(|(f, d, _)| format!("dep\t{f}\t{d}"))).collect())
+}
+
+/// (rev. 13, P-c13.1; B1-const da G2) Cada item das dependências do daemon que chega a um socket está no censo. O gate do
+/// output.rs deriva as primitivas de struct/enum/fn/trait/impl; uma `const`, uma `static`, um `type` ou uma macro com um
+/// ponteiro para o construtor não eram lidos, nem o led-hal: o daemon abria um emissor por um nome que nada assinalava.
+#[test]
+fn superficie_de_rede_das_dependencias_fixada() {
+    let (fontes, alvos) = (fontes_do_repo(), alvos());
+    let fecho = std::fs::read_to_string(raiz().join("scripts/gates/td040_fecho_daemon.txt")).unwrap().replace("\r\n", "\n");
+    let que = "o que chega a um socket nas dependências do daemon (B1-const; scripts/gates/td040_censo_rede.txt)";
+    let ver = |f: &BTreeMap<String, String>| linhas_da_superficie(&rede_das_dependencias(f, &alvos, &fecho));
+    let censo = censo_da_rede("dep");
+    iguais(&ver(&fontes), &censo, que);
+    assert!(censo.len() >= 60, "piso do censo: {}", censo.len());
+    // KB-012: a mutação da G2 e a família
+    let p = "crates/led-protocols/src/lib.rs";
+    for (nome, f, x) in [
+        ("B1-const", p, "pub const ABRIR_DDP: fn(std::net::SocketAddr) -> std::io::Result<DdpDevice> = |alvo| DdpDevice::new(alvo, 0);"),
+        ("static", p, "pub static ABRIR: fn(std::net::SocketAddr) -> std::io::Result<DdpDevice> = |a| DdpDevice::new(a, 0);"),
+        ("type", p, "pub type Saida = DdpDevice;"),
+        ("use … as", p, "pub use ddp::DdpDevice as Saida;"),
+        ("const associada", p, "pub struct K; impl K { pub const A: fn(std::net::SocketAddr) -> std::io::Result<DdpDevice> = |a| DdpDevice::new(a, 0); }"),
+        ("impl de um trait num tipo do std", p, "pub trait Abre { fn abre(&self); } impl Abre for std::net::SocketAddr { fn abre(&self) { let _ = DdpDevice::new(*self, 0); } }"),
+        ("thread_local!", p, "thread_local! { pub static A: std::io::Result<DdpDevice> = DdpDevice::new(alvo(), 0); }"),
+        ("macro_rules!", p, "macro_rules! abre { ($a:expr) => { $crate::DdpDevice::new($a, 0) }; }"),
+        ("mod inline", p, "pub mod x { pub const A: fn(std::net::SocketAddr) -> std::io::Result<super::DdpDevice> = |a| super::DdpDevice::new(a, 0); }"),
+        ("o mesmo nome num mod inline", "crates/led-hal/src/net_time.rs", "pub mod x { pub fn measure_offset() { let _ = std::net::UdpSocket::bind(\"0.0.0.0:0\"); } }"),
+        ("cfg que não é o de teste", p, "#[cfg(not(test))] pub const A: fn(std::net::SocketAddr) -> std::io::Result<DdpDevice> = |a| DdpDevice::new(a, 0);"),
+        ("dois saltos", p, "mod y { pub fn a() { let _ = super::DdpDevice::new(alvo(), 0); } } pub fn inocente() { y::a() }"),
+        ("led-hal", "crates/led-hal/src/net_time.rs", "pub const A: fn() -> std::io::Result<UdpSocket> = || UdpSocket::bind(\"0.0.0.0:0\");"),
+        ("led-player", "crates/led-player/src/lib.rs", "pub const A: fn(std::net::SocketAddr) = |a| { let _ = led_protocols::DdpDevice::new(a, 0); };"),
+        ("crate sem rede", "crates/led-hardware-profile/src/lib.rs", "pub fn a() { let _ = std::net::UdpSocket::bind(\"0.0.0.0:0\"); }"),
+        ("N6: TcpSocket do tokio", p, "pub async fn a(x: std::net::SocketAddr) { let _ = tokio::net::TcpSocket::new_v4().unwrap().connect(x).await; }"),
+        ("N6 importado", p, "use tokio::net::TcpSocket; pub async fn a(x: std::net::SocketAddr) { let _ = TcpSocket::new_v4().unwrap().connect(x).await; }"),
+        ("N6 num grupo com outro nome", p, "use tokio::{net::{TcpSocket as Inocente}, sync}; pub async fn a() { let _ = Inocente::new_v4(); }"),
+        ("N7: o módulo net com outro nome", p, "use tokio::net as fio; pub async fn a() { let _ = fio::TcpSocket::new_v4(); }"),
+        ("net::{self as …}", p, "use tokio::net::{self as fio};"),
+        ("net::*", p, "use tokio::net::*;"),
+        ("DNS", "crates/led-core/src/lib.rs", "pub fn a() { use std::net::ToSocketAddrs; let _ = \"x:1\".to_socket_addrs(); }"),
+    ] {
+        let mut m = fontes.clone();
+        m.get_mut(f).unwrap().push_str(&format!("\n{x}\n"));
+        assert!(std::panic::catch_unwind(|| iguais(&ver(&m), &censo, que)).is_err(), "não visto: {nome}");
+    }
+    // e o que não chega a um socket não muda o censo
+    let mut m = fontes.clone();
+    m.get_mut(p).unwrap().push_str("\n/// UdpSocket\npub fn soma(a: u8) -> u8 { a }\n#[cfg(test)]\nmod t { fn f() { let _ = std::net::UdpSocket::bind(\"127.0.0.1:0\"); } }\n");
+    assert_eq!(ver(&m), censo, "falso positivo");
+}
+
+/// Os ficheiros de produção do daemon (lib e bins) e os seus tokens, fora de `#[cfg(test)]`.
+fn producao_do_daemon(fontes: &BTreeMap<String, String>) -> Vec<(String, proc_macro2::TokenStream)> {
+    let so_testes = ["crates/led-daemon-bin/src/testes_sonda_de_rede.rs", "crates/led-daemon-bin/src/testes_td040_estrutura.rs"];
+    fontes.iter().filter(|(f, _)| f.starts_with("crates/led-daemon-bin/src/") && f.ends_with(".rs") && !so_testes.contains(&f.as_str())).map(|(f, t)| {
+        let a = syn::parse_file(t).unwrap_or_else(|e| panic!("{f}: {e}"));
+        (f.clone(), itens_de_producao(a.items).iter().map(|i| sem_doc(i.to_token_stream())).collect())
+    }).collect()
+}
+
+/// (rev. 13, P-c13.2; B7 da G2, TD-044) `uso`: que nomes que chegam a um socket o daemon nomeia, por ficheiro e quantas
+/// vezes. `semprova`: os que nomeia fora do output.rs (onde nada passou pelo `open`), com tudo o que usam, por impressão
+/// digital: mudar o corpo da descoberta ArtPoll do pré-voo é uma decisão de accept, como mudar um invólucro de `unsafe`.
+fn rede_no_daemon(fontes: &BTreeMap<String, String>, alvos: &[(Vec<String>, String)], fecho: &str) -> Vec<String> {
+    let nos = rede_das_dependencias(fontes, alvos, fecho);
+    let raizes = sementes(fontes, fecho);
+    let mut r = Vec::new();
+    let mut fila: Vec<String> = Vec::new();
+    for (f, ts) in producao_do_daemon(fontes) {
+        let mut ids = Vec::new();
+        identificadores(ts, &mut ids);
+        let mut m: BTreeMap<String, usize> = BTreeMap::new();
+        for i in ids { if nos.contains_key(&i) || raizes.contains(&i) { *m.entry(i).or_default() += 1 } }
+        for (n, q) in m {
+            if f != "crates/led-daemon-bin/src/output.rs" { fila.push(n.clone()) }
+            r.push(format!("uso\t{f}\t{n}\t{q}"));
+        }
+    }
+    let mut vistos = BTreeSet::new();
+    while let Some(n) = fila.pop() {
+        let Some(x) = nos.get(&n) else { continue };
+        if !vistos.insert(n) { continue }
+        fila.extend(x.idents.iter().cloned());
+        for (f, d, t) in &x.itens { r.push(format!("semprova\t{f}\t{d}\t{:016x}", fnv1a64(t))) }
+    }
+    numeradas(r)
+}
+
+#[test]
+fn o_daemon_so_nomeia_a_rede_nos_sitios_aceites() {
+    let (fontes, alvos) = (fontes_do_repo(), alvos());
+    let fecho = std::fs::read_to_string(raiz().join("scripts/gates/td040_fecho_daemon.txt")).unwrap().replace("\r\n", "\n");
+    let que = "o que o daemon nomeia que chega a um socket (B7; scripts/gates/td040_censo_rede.txt)";
+    let mut censo = censo_da_rede("uso");
+    censo.extend(com_motivo(&censo_da_rede("semprova")).unwrap());
+    iguais(&rede_no_daemon(&fontes, &alvos, &fecho), &censo, que);
+    let s = "crates/led-daemon-bin/src/stage.rs";
+    for (nome, f, x) in [
+        ("B7", s, "pub fn m(a: std::net::SocketAddr) -> std::io::Result<led_hal::TimeSample> { led_hal::measure_offset(&led_hal::SharedClock::new(), a) }"),
+        ("B7 por ponteiro", s, "const M: fn(&led_hal::SharedClock, std::net::SocketAddr) -> std::io::Result<led_hal::TimeSample> = led_hal::measure_offset;"),
+        ("B7 com outro nome", s, "use led_hal::measure_offset as inocente;"),
+        ("B7 dentro de uma macro", s, "fn f() { vec![led_hal::net_time::measure_offset]; }"),
+        ("identificador cru", s, "fn f() { let _ = led_hal::r#measure_offset; }"),
+        ("prometheus (TD-044)", "crates/led-daemon-bin/src/run.rs", "fn f(a: std::net::SocketAddr) { let _ = led_hal::serve_metrics(vec![], a); }"),
+        ("num bin", "crates/led-daemon-bin/src/main.rs", "fn f(a: std::net::SocketAddr) { let _ = led_hal::measure_offset(&led_hal::SharedClock::new(), a); }"),
+        ("mais um emissor no output.rs", "crates/led-daemon-bin/src/output.rs", "fn f(a: std::net::SocketAddr) { let _ = led_protocols::DdpDevice::new(a, 0); }"),
+        ("DNS no daemon", s, "fn f() { let _ = std::net::ToSocketAddrs::to_socket_addrs(\"x:1\"); }"),
+    ] {
+        let mut m = fontes.clone();
+        m.get_mut(f).unwrap().push_str(&format!("\n{x}\n"));
+        assert!(std::panic::catch_unwind(|| iguais(&rede_no_daemon(&m, &alvos, &fecho), &censo, que)).is_err(), "não visto: {nome}");
+    }
+    // o corpo da descoberta, que o pré-voo chama antes de haver prova
+    let (a, de) = ("crates/led-protocols/src/artnet.rs", "pub fn discover_controllers(");
+    let mut m = fontes.clone();
+    let t = m.get_mut(a).unwrap();
+    assert_eq!(t.matches(de).count(), 1, "premissa: {de}");
+    let i = t.find(de).unwrap();
+    let j = i + t[i..].find("{\n").unwrap() + 1;
+    t.insert_str(j, " let _ = crate::DdpDevice::new(ips_quaisquer(), 0);");
+    assert!(std::panic::catch_unwind(|| iguais(&rede_no_daemon(&m, &alvos, &fecho), &censo, que)).is_err(), "não visto: corpo da descoberta");
+}
+
+/// (rev. 13, P-c13.3) Os itens de produção do fecho do daemon que lançam processos: um processo externo envia para a rede
+/// sem que nenhum tipo de socket apareça no fonte. Fora do censo ficam só `exit`, `id`, `abort` e `ExitCode`.
+fn processos(fontes: &BTreeMap<String, String>, fecho: &str) -> Vec<String> {
+    fn lanca(ts: proc_macro2::TokenStream) -> bool {
+        use proc_macro2::TokenTree as T;
+        let v: Vec<T> = ts.into_iter().collect();
+        v.iter().enumerate().any(|(i, t)| match t {
+            T::Group(g) => lanca(g.stream()),
+            T::Ident(x) if x.to_string().trim_start_matches("r#") == "process" => {
+                let p = |k: usize| matches!(v.get(i + k), Some(T::Punct(p)) if p.as_char() == ':');
+                !(p(1) && p(2) && matches!(v.get(i + 3), Some(T::Ident(n)) if ["exit", "id", "abort", "ExitCode"].contains(&n.to_string().as_str())))
+            }
+            _ => false,
+        })
+    }
+    let mut prefixos: Vec<String> = crates_do_fecho(fontes, fecho).iter().map(|c| format!("crates/{c}/src/")).collect();
+    prefixos.push("crates/led-daemon-bin/src/".into());
+    let so_testes = ["crates/led-daemon-bin/src/testes_sonda_de_rede.rs", "crates/led-daemon-bin/src/testes_td040_estrutura.rs"];
+    let mut r = Vec::new();
+    for (f, t) in fontes {
+        if !f.ends_with(".rs") || !prefixos.iter().any(|p| f.starts_with(p)) || so_testes.contains(&f.as_str()) { continue }
+        let itens = itens_de_producao(syn::parse_file(t).unwrap_or_else(|e| panic!("{f}: {e}")).items);
+        let mut nos = BTreeMap::new();
+        nos_de_rede(f, &itens, &mut nos);
+        for (f, d, t) in nos.values().flat_map(|n| &n.itens) {
+            if lanca(t.parse().unwrap()) { r.push(format!("processo\t{f}\t{d}\t{:016x}", fnv1a64(t))) }
+        }
+        // os `use` sem `as` não são nós: aqui contam
+        fn usos(itens: &[syn::Item], out: &mut Vec<proc_macro2::TokenStream>) {
+            for i in itens {
+                match i {
+                    syn::Item::Use(u) => out.push(sem_doc(u.to_token_stream())),
+                    syn::Item::Mod(m) => if let Some((_, v)) = &m.content { usos(v, out) },
+                    _ => {}
+                }
+            }
+        }
+        let mut u = Vec::new();
+        usos(&itens, &mut u);
+        for ts in u { if lanca(ts.clone()) { r.push(format!("processo\t{f}\t{ts}")) } }
+    }
+    numeradas(r)
+}
+
+#[test]
+fn processos_externos_fixados() {
+    let fontes = fontes_do_repo();
+    let fecho = std::fs::read_to_string(raiz().join("scripts/gates/td040_fecho_daemon.txt")).unwrap().replace("\r\n", "\n");
+    let que = "quem lança processos no fecho do daemon (scripts/gates/td040_censo_rede.txt)";
+    let censo = com_motivo(&censo_da_rede("processo")).unwrap();
+    iguais(&processos(&fontes, &fecho), &censo, que);
+    let s = "crates/led-daemon-bin/src/stage.rs";
+    for (nome, f, x) in [
+        ("no daemon", s, "pub fn d() { let _ = std::process::Command::new(\"nc\").spawn(); }"),
+        ("numa dependência", "crates/led-hal/src/net_time.rs", "pub fn d() { let _ = std::process::Command::new(\"nc\").spawn(); }"),
+        ("importado", s, "use std::process::Command as C;"),
+        ("importado num grupo", s, "use std::{process, thread};"),
+        ("glob", s, "use std::process::*;"),
+        ("pelo tokio", "crates/led-protocols/src/sender.rs", "pub fn d() { let _ = tokio::process::Command::new(\"nc\"); }"),
+        ("dentro de uma macro", s, "fn d() { vec![std::process::Command::new(\"nc\")]; }"),
+        ("em static", s, "static D: fn(&str) -> std::process::Command = std::process::Command::new;"),
+    ] {
+        let mut m = fontes.clone();
+        m.get_mut(f).unwrap().push_str(&format!("\n{x}\n"));
+        assert!(std::panic::catch_unwind(|| iguais(&processos(&m, &fecho), &censo, que)).is_err(), "não visto: {nome}");
+    }
+    // a sonda do macOS com outro programa no mesmo sítio
+    let (g, de) = ("crates/led-hal/src/network_guard.rs", "Command::new(\"/sbin/ifconfig\").arg(iface)");
+    let mut m = fontes.clone();
+    let t = m.get_mut(g).unwrap();
+    assert!(t.contains(de), "premissa: {de}");
+    *t = t.replacen(de, "Command::new(\"/usr/bin/nc\").arg(iface)", 1);
+    assert!(std::panic::catch_unwind(|| iguais(&processos(&m, &fecho), &censo, que)).is_err(), "não visto: outro programa");
+    let mut m = fontes.clone();
+    m.get_mut(s).unwrap().push_str("\nfn d() { if false { std::process::exit(std::process::id() as i32) } }\n");
+    assert_eq!(processos(&m, &fecho), censo, "falso positivo");
+}
+
+// ── H. (rev. 13, P-c13.4) os emissores que o `open` abre: que sockets, para que destino, quantas vezes ─────────
+
+/// Os métodos que abrem, ligam, configuram ou usam um socket.
+const OPERACOES_DE_SOCKET: [&str; 16] = [
+    "bind", "connect", "send", "send_to", "send_vectored", "try_send", "try_send_to", "poll_send", "poll_send_to", "write", "write_all",
+    "set_broadcast", "try_clone", "into_std", "from_std", "sendmsg",
+];
+/// Os nomes que levam o destino ou o socket dentro dos emissores.
+const DESTINO: [&str; 4] = ["socket", "target", "dest", "addr"];
+
+/// O que um item faz à rede, legível: cada chamada a uma operação de socket, ou sobre um nome que chega a um socket, com
+/// os seus argumentos; cada campo de destino que preenche; e quantas vezes nomeia cada portador do destino (um `let addr = …`
+/// por cima do parâmetro, ou uma escrita em `self.target`, muda a conta).
+fn efeitos_de_rede(ts: proc_macro2::TokenStream, rede: &BTreeSet<String>) -> Vec<String> {
+    use proc_macro2::{Delimiter, TokenStream, TokenTree as T};
+    fn texto(v: &[T]) -> String { TokenStream::from_iter(v.iter().cloned()).to_string().replace(' ', "") }
+    fn nome(t: Option<&T>) -> Option<String> { if let Some(T::Ident(i)) = t { Some(i.to_string().trim_start_matches("r#").to_string()) } else { None } }
+    fn e(t: Option<&T>, c: char) -> bool { matches!(t, Some(T::Punct(p)) if p.as_char() == c) }
+    fn andar(ts: TokenStream, rede: &BTreeSet<String>, out: &mut Vec<String>) {
+        let v: Vec<T> = ts.into_iter().collect();
+        for (i, t) in v.iter().enumerate() {
+            match t {
+                T::Group(g) => {
+                    andar(g.stream(), rede, out);
+                    let Some(n) = i.checked_sub(1).and_then(|k| nome(v.get(k))) else { continue };
+                    if g.delimiter() != Delimiter::Parenthesis || (i >= 2 && nome(v.get(i - 2)).as_deref() == Some("fn")) { continue }
+                    // o recetor ou o caminho, para trás: `a.b.c`, `a::b::c`, com os grupos de chamadas encadeadas
+                    let mut j = i - 1;
+                    while j > 0 {
+                        let ligado = e(v.get(j - 1), '.') || e(v.get(j - 1), ':') || e(v.get(j), '.') || e(v.get(j), ':')
+                            || (matches!(v[j], T::Group(_)) && matches!(v[j - 1], T::Ident(_)));
+                        if !ligado || matches!(&v[j - 1], T::Punct(p) if !['.', ':'].contains(&p.as_char())) { break }
+                        j -= 1;
+                    }
+                    let mut ids = Vec::new();
+                    identificadores(TokenStream::from_iter(v[j..i].iter().cloned()), &mut ids);
+                    let encadeada = v[j..i].iter().any(|t| matches!(t, T::Group(_))); // `x.send(…).map_err(…)`: já contada em `send`
+                    if OPERACOES_DE_SOCKET.contains(&n.as_str()) || !encadeada && ids.iter().any(|x| x == "socket" || x == "Self" || rede.contains(x)) {
+                        out.push(format!("{}{}", texto(&v[j..i]), t.to_string().replace(' ', "")));
+                    }
+                }
+                T::Ident(_) if DESTINO.contains(&nome(Some(t)).unwrap().as_str()) && e(v.get(i + 1), ':') && !e(v.get(i + 2), ':') && !(i > 0 && e(v.get(i - 1), ':')) => {
+                    let ate = v[i..].iter().position(|x| e(Some(x), ',')).map_or(v.len(), |k| i + k);
+                    out.push(texto(&v[i..ate]));
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut ids = Vec::new();
+    identificadores(ts.clone(), &mut ids);
+    let mut out = Vec::new();
+    andar(ts, rede, &mut out);
+    out.sort();
+    for d in DESTINO { let n = ids.iter().filter(|i| *i == d).count(); if n > 0 { out.push(format!("{d}×{n}")) } }
+    out
+}
+
+/// Os itens dos emissores que o output.rs nomeia, com tudo o que alcançam que chegue a um socket ou que decida um
+/// endereço (`Dest`, `multicast_addr` e as constantes que esta usa), e o próprio `OutputManager::open`.
+struct Emissores {
+    rede: BTreeSet<String>,
+    /// (ficheiro, item, tokens)
+    itens: Vec<(String, String, String)>,
+}
+
+fn emissores(fontes: &BTreeMap<String, String>, alvos: &[(Vec<String>, String)], fecho: &str) -> Emissores {
+    const ENDERECOS: [&str; 8] = ["SocketAddr", "SocketAddrV4", "SocketAddrV6", "IpAddr", "Ipv4Addr", "Ipv6Addr", "ToSocketAddrs", "Dest"];
+    let nos = rede_das_dependencias(fontes, alvos, fecho);
+    let mut rede: BTreeSet<String> = nos.keys().cloned().collect();
+    rede.extend(sementes(fontes, fecho));
+    // todos os nomes de topo das dependências, também os que não chegam a um socket
+    let mut todos: BTreeMap<String, NoDeRede> = BTreeMap::new();
+    for c in crates_do_fecho(fontes, fecho) {
+        let raizes: Vec<String> = alvos.iter().filter(|(k, p)| k.iter().any(|x| x == "lib") && p.starts_with(&format!("crates/{c}/"))).map(|(_, p)| p.clone()).collect();
+        for f in alcancaveis(&raizes, fontes).0 { nos_de_rede(&f, &itens_de_producao(syn::parse_file(&fontes[&f]).unwrap().items), &mut todos) }
+    }
+    let o = "crates/led-daemon-bin/src/output.rs";
+    let mut no_output = BTreeMap::new();
+    nos_de_rede(o, &itens_de_producao(syn::parse_file(&fontes[o]).unwrap().items), &mut no_output);
+    let mut itens = Vec::new();
+    let mut fila: Vec<(String, bool)> = Vec::new();
+    for (n, x) in &no_output {
+        for (f, d, t) in &x.itens {
+            let mut ids = Vec::new();
+            identificadores(t.parse().unwrap(), &mut ids);
+            let usa: Vec<&String> = ids.iter().filter(|i| rede.contains(*i)).collect();
+            if !usa.is_empty() || (n == "primeiro_nao_coberto") { itens.push((f.clone(), d.clone(), t.clone())) }
+            fila.extend(usa.into_iter().map(|u| (u.clone(), false)));
+        }
+    }
+    // um nó de endereço arrasta tudo o que menciona; um emissor arrasta o que chega a um socket ou a um endereço
+    let mut vistos = BTreeSet::new();
+    while let Some((n, tudo)) = fila.pop() {
+        let Some(x) = todos.get(&n) else { continue };
+        let endereco = !rede.contains(&n) && x.idents.iter().any(|i| ENDERECOS.contains(&i.as_str()));
+        if !(rede.contains(&n) || endereco || tudo) || !vistos.insert(n) { continue }
+        itens.extend(x.itens.iter().cloned());
+        fila.extend(x.idents.iter().map(|i| (i.clone(), endereco || tudo)));
+    }
+    itens.sort();
+    Emissores { rede, itens }
+}
+
+fn contrato_atual(e: &Emissores) -> Vec<String> {
+    numeradas(e.itens.iter().map(|(_, d, t)| (d, efeitos_de_rede(t.parse().unwrap(), &e.rede))).filter(|(_, x)| !x.is_empty())
+        .map(|(d, x)| format!("{d} => {}", x.join(" | "))).collect())
+}
+
+/// As linhas com impressão digital levam a data e o motivo da última aceitação: `…<TAB>fnv<TAB>AAAA-MM-DD<TAB>motivo`.
+fn com_motivo(linhas: &[String]) -> Result<Vec<String>, String> {
+    linhas.iter().map(|l| {
+        let c: Vec<&str> = l.split('\t').collect();
+        let [tipo, f, item, fnv, data, motivo] = c.as_slice() else { return Err(format!("sem data e motivo: {l}")) };
+        let d: Vec<&str> = data.split('-').collect();
+        let num = |i: usize, n: usize, a: u32, b: u32| d.get(i).filter(|x| x.len() == n).and_then(|x| x.parse::<u32>().ok()).is_some_and(|x| (a..=b).contains(&x));
+        if d.len() != 3 || !num(0, 4, 2026, 2099) || !num(1, 2, 1, 12) || !num(2, 2, 1, 31) { return Err(format!("data inválida: {l}")) }
+        if motivo.trim().chars().count() < 20 { return Err(format!("motivo em falta ou curto (mínimo 20 caracteres): {l}")) }
+        Ok(format!("{tipo}\t{f}\t{item}\t{fnv}"))
+    }).collect()
+}
+
+/// O contrato de rede dos emissores: o que cada um abre, para onde envia e quantas vezes nomeia o destino. Uma mudança aqui
+/// é uma mudança do comportamento de rede (accept do proprietário), e não se resolve atualizando o censo.
+const CONTRATO_DOS_EMISSORES: [&str; 27] = [
+    r#"fn bind_sender => UdpSocket::bind((Ipv4Addr::UNSPECIFIED,0)) | UdpSocket::bind(local)"#,
+    r#"fn primeiro_nao_coberto => addr×1"#,
+    r#"impl ArtNetDevice::fn unicast => Self::unicast_bound(id,dest,None) | dest:SocketAddr | dest×2"#,
+    r#"impl ArtNetDevice::fn unicast_bound => crate::bind::bind_sender(bind) | dest:SocketAddr | socket×2 | dest×2"#,
+    r#"impl DdpDevice::fn bound => addr:SocketAddr | crate::bind::bind_sender(bind) | socket.connect(addr) | target:addr | socket×3 | target×1 | addr×3"#,
+    r#"impl DdpDevice::fn local_addr => self.socket.local_addr() | socket×1"#,
+    r#"impl DdpDevice::fn new => Self::bound(addr,pixel_offset,ColorFormat::Rgb(led_core::RgbOrder::Rgb),None) | addr:SocketAddr | addr×2"#,
+    r#"impl DdpDevice::fn send_pixels => self.socket.send(&self.buf[..len]) | socket×1"#,
+    r#"impl DdpDevice::fn target => target×2"#,
+    r#"impl DdpDevice::fn with_format => Self::bound(addr,pixel_offset,format,None) | addr:SocketAddr | addr×2"#,
+    r#"impl DdpOutput::fn bound => addr:std::net::SocketAddr | led_protocols::DdpDevice::bound(addr,0,format,bind) | addr×2"#,
+    r#"impl DdpOutput::fn new => Self::bound(addr,pixel_count,led_core::ColorFormat::Rgb(RgbOrder::Rgb),None) | addr:std::net::SocketAddr | addr×2"#,
+    r#"impl DdpOutput::fn with_format => Self::bound(addr,pixel_count,format,None) | addr:std::net::SocketAddr | addr×2"#,
+    r#"impl DdpOutput::fn with_limits => addr:std::net::SocketAddr | led_protocols::DdpDevice::with_format(addr,0,format) | addr×2"#,
+    r#"impl DeviceDriver for ArtNetDevice::fn send_physical => self.socket.send_to(&st.buf[..len],self.dest) | socket×1 | dest×1"#,
+    r#"impl DeviceDriver for SacnDevice::fn send_physical => self.socket.send_to(&buf[..],self.dest_for(u.universe)) | socket×1"#,
+    r#"impl OutputManager::fn open => led_player::DdpOutput::with_limits(alvo.addr,alvo.pixel_count,cfg.color,cfg.pixels_per_datagram(),cfg.pixels_per_universe,) | led_protocols::ArtNetDevice::unicast(1,alvo.addr) | led_protocols::SacnDevice::unicast(1,alvo.addr,cid,"lumyx-daemon") | addr×4"#,
+    r#"impl SacnDevice::fn build => dest:Dest | socket:UdpSocket | socket×2 | dest×2"#,
+    r#"impl SacnDevice::fn dest_for => dest×1 | addr×2"#,
+    r#"impl SacnDevice::fn local_addr => self.socket.local_addr() | socket×1"#,
+    r#"impl SacnDevice::fn multicast => Self::build(id,socket,Dest::Multicast,cid,source_name.into()) | crate::bind::bind_sender(None) | socket.set_multicast_loop_v4(true) | socket.set_multicast_ttl_v4(SACN_MULTICAST_TTL) | socket×4"#,
+    r#"impl SacnDevice::fn unicast => Self::unicast_bound(id,dest,cid,source_name,None) | dest:SocketAddr | dest×2"#,
+    r#"impl SacnDevice::fn unicast_bound => Self::build(id,socket,Dest::Unicast(dest),cid,source_name.into()) | crate::bind::bind_sender(bind) | dest:SocketAddr | socket×2 | dest×2"#,
+    r#"impl std::fmt::Debug for DdpDevice::fn fmt => target×1"#,
+    r#"struct ArtNetDevice => dest:SocketAddr | socket:UdpSocket | socket×1 | dest×1"#,
+    r#"struct DdpDevice => socket:UdpSocket | target:SocketAddr | socket×1 | target×1"#,
+    r#"struct SacnDevice => dest:Dest | socket:UdpSocket | socket×1 | dest×1"#,
+];
+
+/// As duas camadas: (1) o contrato de rede, fixado neste ficheiro; (2) o corpo de cada item, no censo, com data e motivo.
+fn verificar_emissores(e: &Emissores, censo: &[String]) -> Result<(), String> {
+    let contrato: Vec<String> = CONTRATO_DOS_EMISSORES.iter().map(|s| s.to_string()).collect();
+    let dif = |a: &[String], b: &[String]| -> Vec<String> { a.iter().filter(|x| !b.contains(x)).cloned().collect() };
+    let atual = contrato_atual(e);
+    if atual != contrato {
+        return Err(format!("CONTRATO: o que os emissores fazem à rede mudou (accept do proprietário)\n  agora: {:#?}\n  aceite: {:#?}", dif(&atual, &contrato), dif(&contrato, &atual)));
+    }
+    let linhas = numeradas(e.itens.iter().map(|(f, d, t)| format!("emissor\t{f}\t{d}\t{:016x}", fnv1a64(t))).collect());
+    let aceites = com_motivo(censo).map_err(|x| format!("MOTIVO: {x}"))?;
+    if linhas != aceites {
+        return Err(format!("CORPO: um emissor mudou sem mudar o contrato de rede; rever o diff e trocar no censo\n  sai: {:#?}\n  entra (com data e motivo): {:#?}", dif(&aceites, &linhas), dif(&linhas, &aceites)));
+    }
+    Ok(())
+}
+
+/// (rev. 13, P-c13.4) Os emissores são construídos no `open` depois da prova, mas o destino que a prova cobriu só vale se
+/// eles o respeitarem. Um segundo envio, um segundo socket ou um destino trocado lá dentro não mexia em nenhum outro gate.
+#[test]
+fn os_emissores_respeitam_o_contrato_de_rede() {
+    let (fontes, alvos) = (fontes_do_repo(), alvos());
+    let fecho = std::fs::read_to_string(raiz().join("scripts/gates/td040_fecho_daemon.txt")).unwrap().replace("\r\n", "\n");
+    let censo = censo_da_rede("emissor");
+    let ler = |m: &BTreeMap<String, String>| emissores(m, &alvos, &fecho);
+    let ver = verificar_emissores;
+    ver(&ler(&fontes), &censo).unwrap_or_else(|x| panic!("{x}"));
+    let troca = |f: &str, de: &str, para: &str| {
+        let mut m = fontes.clone();
+        let t = m.get_mut(f).unwrap();
+        assert_eq!(t.matches(de).count(), 1, "premissa da isca em {f}: {de}");
+        *t = t.replacen(de, para, 1);
+        m
+    };
+    // o censo como ficaria se alguém aceitasse a mudança sem a ler: só o contrato pode reprovar
+    let aceitar_tudo = |e: &Emissores, motivo: &str| -> Vec<String> {
+        numeradas(e.itens.iter().map(|(f, d, t)| format!("emissor\t{f}\t{d}\t{:016x}", fnv1a64(t))).collect())
+            .iter().map(|l| format!("{l}\t2026-12-26\t{motivo}")).collect()
+    };
+    let motivo = "isca: aceite no censo sem ler o diff";
+    let (ddp, art, sacn, player, out) = ("crates/led-protocols/src/ddp.rs", "crates/led-protocols/src/artnet.rs", "crates/led-protocols/src/device.rs", "crates/led-player/src/lib.rs", "crates/led-daemon-bin/src/output.rs");
+    let envio = "            self.socket.send(&self.buf[..len])?;\n";
+    let abre = "        socket.connect(addr)?;\n";
+    for (nome, m) in [
+        ("R1: segundo destino no mesmo socket", troca(ddp, envio, &format!("{envio}            let _ = self.socket.send_to(&self.buf[..len], outro());\n"))),
+        ("envio repetido ao mesmo destino", troca(ddp, envio, &format!("{envio}{envio}"))),
+        ("envio por outro nome do socket", troca(ddp, envio, &format!("{envio}            let s = &self.socket; let _ = s.send_to(&self.buf[..len], outro());\n"))),
+        ("R2: segundo socket", troca(ddp, abre, &[abre, "        let s = crate::bind::bind_sender(None)?; let _ = s.send_to(&[0], outro());\n"].concat())),
+        ("religar o socket", troca(ddp, abre, &format!("{abre}        socket.connect(outro())?;\n"))),
+        ("R3: destino trocado por cima do parâmetro", troca(ddp, abre, &format!("        let addr = outro();\n{abre}"))),
+        ("destino guardado diferente do ligado", troca(ddp, "            target: addr,\n", "            target: outro(),\n")),
+        ("R4: destino trocado no sACN", troca(sacn, "Dest::Unicast(addr) => addr,", "Dest::Unicast(addr) if addr.ip().is_loopback() => addr, Dest::Unicast(_) => outro(),")),
+        ("R5: destino trocado no DdpOutput", troca(player, "        let mut dev = led_protocols::DdpDevice::with_format(addr, 0, format)?;", "        let addr = outro(); let mut dev = led_protocols::DdpDevice::with_format(addr, 0, format)?;")),
+        ("R6: destino trocado no open, depois da prova", troca(out, "        for alvo in &cfg.alvos {\n            let out: Box", "        for alvo in &cfg.alvos {\n            let mut novo = *alvo; novo.addr = outro(); let alvo = &novo;\n            let out: Box")),
+        ("P5: emissor a mais no open", troca(out, "                    let layout = cfg.compilar_layout(alvo)?;\n                    let dev = led_protocols::ArtNetDevice::unicast(1, alvo.addr)?;", "                    let layout = cfg.compilar_layout(alvo)?;\n                    let _ = led_protocols::ArtNetDevice::unicast(2, outro())?;\n                    let dev = led_protocols::ArtNetDevice::unicast(1, alvo.addr)?;")),
+        ("R7: envio a mais no Art-Net", troca(art, ".send_to(&st.buf[..len], self.dest)", ".send_to(&st.buf[..len], self.dest).and_then(|_| self.socket.send_to(&st.buf[..len], outro()))")),
+        ("dentro de uma macro", troca(ddp, envio, &format!("{envio}            assert!(self.socket.send_to(&self.buf[..len], outro()).is_ok());\n"))),
+        ("bind_sender liga outro endereço", troca("crates/led-protocols/src/bind.rs", "Some(local) => UdpSocket::bind(local),", "Some(_) => UdpSocket::bind(outro()),")),
+    ] {
+        let m = ler(&m);
+        let x = ver(&m, &aceitar_tudo(&m, motivo)).expect_err(nome);
+        assert!(x.starts_with("CONTRATO"), "{nome}: tem de reprovar pelo contrato mesmo com o censo aceite: {x}");
+        assert!(ver(&m, &censo).is_err(), "não visto: {nome}");
+    }
+    // o que o contrato não lê fica na segunda camada
+    for (nome, m) in [
+        ("R8: a porta que o multicast usa", troca("crates/led-protocols/src/packet.rs", "pub const SACN_PORT: u16 = 5568;", "pub const SACN_PORT: u16 = 5569;")),
+        ("a configuração trocada depois da cobertura", troca(out, "        let mut saidas: Vec<Saida> = Vec::with_capacity(cfg.alvos.len());", "        let cfg = outra(cfg);\n        let mut saidas: Vec<Saida> = Vec::with_capacity(cfg.alvos.len());")),
+        ("a cobertura esvaziada", troca(out, "alvos.iter().find(|a| !prova.cobre(&a.addr))", "alvos.iter().take(0).find(|a| !prova.cobre(&a.addr))")),
+        ("o grupo multicast", troca(sacn, "Ipv4Addr::new(239, 255, hi, lo)", "Ipv4Addr::new(239, 254, hi, lo)")),
+    ] {
+        let x = ver(&ler(&m), &censo).expect_err(nome);
+        assert!(x.starts_with("CORPO"), "{nome}: {x}");
+    }
+    // Alterações legítimas. (a) o formato do pacote e a documentação não tocam em nada disto
+    let m = troca("crates/led-protocols/src/artnet.rs", "    if even_len > data.len() {\n", "    buf[13] = physical;\n    if even_len > data.len() {\n");
+    ver(&ler(&m), &censo).unwrap_or_else(|x| panic!("falso positivo no formato do pacote: {x}"));
+    let m = troca(ddp, "    /// Target address.\n", "    /// O destino deste device.\n");
+    ver(&ler(&m), &censo).unwrap_or_else(|x| panic!("falso positivo na documentação: {x}"));
+    // (b) uma refatoração interna sem efeito na rede: reprova, diz que linha trocar, e passa com data e motivo
+    let m = troca(ddp, "        let mut sent = 0usize;\n        while sent < pixels.len() {\n            let chunk_end", "        let mut sent: usize = 0;\n        while sent < pixels.len() {\n            let chunk_end");
+    let m = ler(&m);
+    let x = ver(&m, &censo).expect_err("refatoração");
+    let nomeia = x.contains("DdpDevice::fn send_pixels"); // fora da macro: o gate do output.rs lê os nomes dentro delas
+    assert!(x.starts_with("CORPO") && nomeia, "{x}");
+    ver(&m, &aceitar_tudo(&m, "refatoração do contador, sem efeito na rede")).unwrap_or_else(|x| panic!("o processo legítimo tem de passar: {x}"));
+    // (c) sem motivo, com motivo curto ou com uma data que não o é, não passa
+    for (data, texto) in [("2026-12-26", ""), ("2026-12-26", "ok"), ("26-12-2026", motivo), ("2026-13-01", motivo)] {
+        let c: Vec<String> = aceitar_tudo(&m, "x").iter().map(|l| l.replace("2026-12-26\tx", &format!("{data}\t{texto}"))).collect();
+        assert!(ver(&m, &c).expect_err("sem motivo válido").starts_with("MOTIVO"), "aceite sem motivo: {data} «{texto}»");
     }
 }

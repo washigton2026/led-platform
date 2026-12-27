@@ -1,0 +1,162 @@
+# TD-040 adenda 6, revisão 13 (P-c13) — o que, no fecho do led-daemon-bin, chega à rede.
+# Gates, em led-daemon-bin testes_td040_estrutura: superficie_de_rede_das_dependencias_fixada, o_daemon_so_nomeia_a_rede_nos_sitios_aceites, processos_externos_fixados, os_emissores_respeitam_o_contrato_de_rede.
+# Uma linha a mais ou a menos é uma decisão de accept.
+#   dep       ficheiro  item              item de uma dependência que chega a um socket (B1-const)
+#   uso       ficheiro  nome  vezes       nome desses (ou tipo de socket) que o daemon menciona (B7)
+#   semprova  ficheiro  item  fnv  data  motivo         o que o daemon alcança fora do OutputManager::open, com o seu corpo
+#   processo  ficheiro  item  fnv  data  motivo         quem lança um processo externo
+#   emissor   ficheiro  item  fnv  data  motivo   o corpo dos emissores que o OutputManager::open abre, e o do próprio open
+# Mudar um corpo sem mudar o que ele faz à rede: o gate diz a linha que sai e a que entra; juntar a data e o motivo (mínimo
+# 20 caracteres) e pô-la no mesmo commit que o código. Mudar o que ele faz à rede reprova na mesma, pelo CONTRATO_DOS_EMISSORES:
+# é um accept do proprietário, nunca uma linha deste ficheiro.
+dep	crates/led-hal/src/net_time.rs	fn best_of
+dep	crates/led-hal/src/net_time.rs	fn measure_offset
+dep	crates/led-hal/src/net_time.rs	fn sync_to
+dep	crates/led-hal/src/net_time.rs	impl TimeServer
+dep	crates/led-hal/src/net_time.rs	impl TimeServer::fn start
+dep	crates/led-hal/src/net_time.rs	impl TimeServer::fn stop
+dep	crates/led-hal/src/net_time.rs	struct TimeServer
+dep	crates/led-hal/src/prometheus.rs	fn serve_metrics
+dep	crates/led-hal/src/prometheus.rs	impl MetricsServer
+dep	crates/led-hal/src/prometheus.rs	impl MetricsServer::fn stop
+dep	crates/led-hal/src/prometheus.rs	struct MetricsServer
+dep	crates/led-player/src/lib.rs	impl DdpOutput
+dep	crates/led-player/src/lib.rs	impl DdpOutput::fn bound
+dep	crates/led-player/src/lib.rs	impl DdpOutput::fn new
+dep	crates/led-player/src/lib.rs	impl DdpOutput::fn with_format
+dep	crates/led-player/src/lib.rs	impl DdpOutput::fn with_limits
+dep	crates/led-player/src/lib.rs	impl DdpOutput::fn with_pixel_offset
+dep	crates/led-player/src/lib.rs	impl ProtocolOutput for DdpOutput
+dep	crates/led-player/src/lib.rs	impl ProtocolOutput for DdpOutput::fn send_frame
+dep	crates/led-player/src/lib.rs	impl ProtocolOutput for DdpOutput::fn universe_count
+dep	crates/led-player/src/lib.rs	struct DdpOutput
+dep	crates/led-protocols/src/artnet.rs	fn discover_controllers
+dep	crates/led-protocols/src/artnet.rs	fn poll_conflicts
+dep	crates/led-protocols/src/artnet.rs	impl ArtNetDevice
+dep	crates/led-protocols/src/artnet.rs	impl ArtNetDevice::fn frames_sent
+dep	crates/led-protocols/src/artnet.rs	impl ArtNetDevice::fn unicast
+dep	crates/led-protocols/src/artnet.rs	impl ArtNetDevice::fn unicast_bound
+dep	crates/led-protocols/src/artnet.rs	impl DeviceDriver for ArtNetDevice
+dep	crates/led-protocols/src/artnet.rs	impl DeviceDriver for ArtNetDevice::fn id
+dep	crates/led-protocols/src/artnet.rs	impl DeviceDriver for ArtNetDevice::fn send_physical
+dep	crates/led-protocols/src/artnet.rs	impl DeviceDriver for ArtNetDevice::fn status
+dep	crates/led-protocols/src/artnet.rs	struct ArtNetDevice
+dep	crates/led-protocols/src/bind.rs	fn bind_sender
+dep	crates/led-protocols/src/ddp.rs	impl DdpDevice
+dep	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn bound
+dep	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn format
+dep	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn local_addr
+dep	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn max_pixels
+dep	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn new
+dep	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn send_pixels
+dep	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn seq
+dep	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn set_max_pixels
+dep	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn target
+dep	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn with_format
+dep	crates/led-protocols/src/ddp.rs	impl std::fmt::Debug for DdpDevice
+dep	crates/led-protocols/src/ddp.rs	impl std::fmt::Debug for DdpDevice::fn fmt
+dep	crates/led-protocols/src/ddp.rs	struct DdpDevice
+dep	crates/led-protocols/src/device.rs	impl DeviceDriver for SacnDevice
+dep	crates/led-protocols/src/device.rs	impl DeviceDriver for SacnDevice::fn id
+dep	crates/led-protocols/src/device.rs	impl DeviceDriver for SacnDevice::fn send_physical
+dep	crates/led-protocols/src/device.rs	impl DeviceDriver for SacnDevice::fn status
+dep	crates/led-protocols/src/device.rs	impl SacnDevice
+dep	crates/led-protocols/src/device.rs	impl SacnDevice::fn build
+dep	crates/led-protocols/src/device.rs	impl SacnDevice::fn dest_for
+dep	crates/led-protocols/src/device.rs	impl SacnDevice::fn local_addr
+dep	crates/led-protocols/src/device.rs	impl SacnDevice::fn multicast
+dep	crates/led-protocols/src/device.rs	impl SacnDevice::fn unicast
+dep	crates/led-protocols/src/device.rs	impl SacnDevice::fn unicast_bound
+dep	crates/led-protocols/src/device.rs	struct SacnDevice
+dep	crates/led-protocols/src/router.rs	impl DdpBackend
+dep	crates/led-protocols/src/router.rs	impl DdpBackend::fn new
+dep	crates/led-protocols/src/router.rs	impl DdpBackend::fn with_channels
+dep	crates/led-protocols/src/router.rs	impl ProtocolBackend for DdpBackend
+dep	crates/led-protocols/src/router.rs	impl ProtocolBackend for DdpBackend::fn protocol_name
+dep	crates/led-protocols/src/router.rs	impl ProtocolBackend for DdpBackend::fn send_universe
+dep	crates/led-protocols/src/router.rs	impl ProtocolBackend for SacnBackend
+dep	crates/led-protocols/src/router.rs	impl ProtocolBackend for SacnBackend::fn protocol_name
+dep	crates/led-protocols/src/router.rs	impl ProtocolBackend for SacnBackend::fn send_universe
+dep	crates/led-protocols/src/router.rs	impl SacnBackend
+dep	crates/led-protocols/src/router.rs	impl SacnBackend::fn new
+dep	crates/led-protocols/src/router.rs	struct DdpBackend
+dep	crates/led-protocols/src/router.rs	struct SacnBackend
+dep	crates/led-protocols/src/sender.rs	fn universe_task
+dep	crates/led-protocols/src/sender.rs	impl Drop for ParallelSender
+dep	crates/led-protocols/src/sender.rs	impl Drop for ParallelSender::fn drop
+dep	crates/led-protocols/src/sender.rs	impl ParallelSender
+dep	crates/led-protocols/src/sender.rs	impl ParallelSender::fn add_universe
+dep	crates/led-protocols/src/sender.rs	impl ParallelSender::fn new
+dep	crates/led-protocols/src/sender.rs	impl ParallelSender::fn push_frame
+dep	crates/led-protocols/src/sender.rs	impl ParallelSender::fn shutdown
+dep	crates/led-protocols/src/sender.rs	impl ParallelSender::fn universe_count
+dep	crates/led-protocols/src/sender.rs	impl ParallelSender::fn with_priority
+dep	crates/led-protocols/src/sender.rs	impl UniverseState
+dep	crates/led-protocols/src/sender.rs	impl UniverseState::fn next_seq
+dep	crates/led-protocols/src/sender.rs	struct ParallelSender
+dep	crates/led-protocols/src/sender.rs	struct UniverseState
+semprova	crates/led-protocols/src/artnet.rs	fn discover_controllers	38a5366faec3a80a	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+uso	crates/led-daemon-bin/src/bin/ledctl.rs	UnixStream	3
+uso	crates/led-daemon-bin/src/bin/lumyx-hwcheck.rs	TcpStream	2
+uso	crates/led-daemon-bin/src/bin/lumyx-hwcheck.rs	UdpSocket	2
+uso	crates/led-daemon-bin/src/output.rs	ArtNetDevice	1
+uso	crates/led-daemon-bin/src/output.rs	DdpOutput	1
+uso	crates/led-daemon-bin/src/output.rs	SacnDevice	1
+uso	crates/led-daemon-bin/src/preflight.rs	discover_controllers	1
+uso	crates/led-daemon-bin/src/server.rs	UnixListener	3
+uso	crates/led-daemon-bin/src/server.rs	UnixStream	2
+processo	crates/led-hal/src/network_guard.rs	fn ifconfig_da_corrida	02ed42a30f71b996	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+processo	crates/led-hal/src/network_guard.rs	fn ifconfig_real	e53775486c944612	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+processo	crates/led-hal/src/network_guard.rs	fn networksetup_real	5435db5e1f415a47	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+processo	crates/led-hal/src/network_guard.rs	fn portas_da_corrida	da64c461584c4093	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-daemon-bin/src/output.rs	fn primeiro_nao_coberto	bede0cce77e34bd8	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-daemon-bin/src/output.rs	impl OutputManager::fn open	5aff70720e7947d3	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-player/src/lib.rs	impl DdpOutput	2d1120b0ba16d368	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-player/src/lib.rs	impl DdpOutput::fn bound	ba6583472b992fe2	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-player/src/lib.rs	impl DdpOutput::fn new	c708a056ee6c6382	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-player/src/lib.rs	impl DdpOutput::fn with_format	a0727b5c9fdaea9c	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-player/src/lib.rs	impl DdpOutput::fn with_limits	a205cc5f4807f357	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-player/src/lib.rs	impl DdpOutput::fn with_pixel_offset	ea4ed111841c2378	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-player/src/lib.rs	impl ProtocolOutput for DdpOutput	eb9865595cbedf54	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-player/src/lib.rs	impl ProtocolOutput for DdpOutput::fn send_frame	537916ffdecc5994	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-player/src/lib.rs	impl ProtocolOutput for DdpOutput::fn universe_count	23a137056ba7142b	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-player/src/lib.rs	struct DdpOutput	2bff9eee4010562a	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/artnet.rs	impl ArtNetDevice	a9690b15ff42ad75	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/artnet.rs	impl ArtNetDevice::fn frames_sent	3d47404d03ea57c0	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/artnet.rs	impl ArtNetDevice::fn unicast	722f458223913013	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/artnet.rs	impl ArtNetDevice::fn unicast_bound	38203d7111cc2916	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/artnet.rs	impl DeviceDriver for ArtNetDevice	588c383664e0e936	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/artnet.rs	impl DeviceDriver for ArtNetDevice::fn id	d7a8cb02b90d6dcc	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/artnet.rs	impl DeviceDriver for ArtNetDevice::fn send_physical	a61903867a451d73	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/artnet.rs	impl DeviceDriver for ArtNetDevice::fn status	ee762b90a74ccf93	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/artnet.rs	struct ArtNetDevice	281f0661f018093c	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/bind.rs	fn bind_sender	4a11fe5e71f07b57	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/ddp.rs	impl DdpDevice	34076ab9e699451b	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn bound	643d4288a5ec429a	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn format	b0ca282b0b9f7ef0	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn local_addr	06737d4272505d74	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn max_pixels	ed1683f6a26b9d8c	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn new	673ef835c10545c2	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn send_pixels	43cc918a3c117c28	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn seq	d846ab50e1f20825	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn set_max_pixels	f42c9157f30b7df7	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn target	542057b61f044eec	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/ddp.rs	impl DdpDevice::fn with_format	0d583c3d6921b24d	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/ddp.rs	impl std::fmt::Debug for DdpDevice	6f2af440ee6294ef	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/ddp.rs	impl std::fmt::Debug for DdpDevice::fn fmt	5f24e0f49d1b1ffe	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/ddp.rs	struct DdpDevice	bb03e36a8df9a0fb	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/device.rs	enum Dest	494c9a79bbc5af04	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/device.rs	fn multicast_addr	dd91a16e44977295	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/device.rs	impl DeviceDriver for SacnDevice	817a49fe047e0be7	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/device.rs	impl DeviceDriver for SacnDevice::fn id	d7a8cb02b90d6dcc	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/device.rs	impl DeviceDriver for SacnDevice::fn send_physical	f13060d814f64dd8	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/device.rs	impl DeviceDriver for SacnDevice::fn status	dc3eed12e1310504	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/device.rs	impl SacnDevice	0cd5d3a4d7900460	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/device.rs	impl SacnDevice::fn build	af2a8a0e3422b3be	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/device.rs	impl SacnDevice::fn dest_for	1ed915d359227f9f	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/device.rs	impl SacnDevice::fn local_addr	06737d4272505d74	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/device.rs	impl SacnDevice::fn multicast	a17bac633d3da09d	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/device.rs	impl SacnDevice::fn unicast	819951239e4c2bc1	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/device.rs	impl SacnDevice::fn unicast_bound	4acce0f4e32d7b57	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/device.rs	struct SacnDevice	57c08774b83844ff	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+emissor	crates/led-protocols/src/packet.rs	const SACN_PORT	5361fad6ccee9b24	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)

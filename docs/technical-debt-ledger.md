@@ -2598,7 +2598,8 @@ pending_gate: |
   2. CI do PR lida job a job (ubuntu-24.04, macos-26, windows-2025 incluídos): o required_test «... ok» e a contagem.
   3. Merge pelo proprietário e CI da main lida job a job. Só então closed, com a evidência de CI na região de prova.
 review_required: "Mudanças a crates/led-hal/src/network_guard.rs, crates/led-daemon-bin/src/run.rs, crates/led-daemon-bin/src/preflight.rs, ao ponto autorizado crates/led-daemon-bin/src/output.rs:776 (`OutputManager::open`, o único `#[expect]` de saída de show: um envio a mais dentro dele — o P5 da F7 — fica dentro do ponto de confiança, da natureza da classe (b), e só a revisão o apanha; decisão do proprietário de 2026-12-05) e ao ADR-0005 exigem revisão do proprietário antes do merge: o required_fix toca o led-hal (produção) e o ADR-0005, e o review_required do TD-029 cai quando o TD-029 fechar. Declarado, não imposto por ferramenta: sem CODEOWNERS (decisão do proprietário, 2026-11-28)."
-review_by: 2026-12-31
+review_by: 2027-01-31
+review_by_note: "Era 2026-12-31. Prorrogado por decisão do proprietário (2026-12-26): os sobreviventes B1-const e B7 da G2 passavam na revisão 12; a revisão 13 fecha-os e falta medi-la na CI e por um revisor independente."
 ```
 
 ---
@@ -2719,7 +2720,9 @@ decision: |
   wontfix. A accept-v2 §3.3 põe fora do âmbito do TD-040 o que não é saída de show: o ADR-0005 permite WiFi para
   configuração e monitorização. O net_time e o prometheus são isso.
 caveats: |
-  Se o daemon passar a chamar o net_time ou o prometheus, nenhum lint o assinala. É a razão do revisit_when.
+  Até à revisão 12 do TD-040, se o daemon passasse a chamar o net_time ou o prometheus, nada o assinalava (ataque B7 da
+  G2). Desde a revisão 13 (decisão do proprietário, 2026-12-26) o gate `o_daemon_so_nomeia_a_rede_nos_sitios_aceites`
+  reprova: o wontfix vale para os sockets existirem no led-hal, não para o daemon os usar.
 revisit_when: |
   Quando o led-daemon-bin (ou outro binário de show) passar a depender do net_time ou do prometheus, ou quando um
   deles passar a enviar dados de show.
