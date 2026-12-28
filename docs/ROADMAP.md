@@ -858,7 +858,7 @@ compilação. Se for preciso paralelizar, é o primeiro candidato.
    pelo #26 (R4.1, stale por conteúdo, sem git). O **TD-025** (High) entra como
    `pending-verification`: a evidência existe, mas não num formato que o gate aceite.
    *(**TD-025 closed** — PR #16 mergeado, `159c1c6` (2026-10-04); medido em 42ebb90 (2026-10-08), debt gate da CI run 37735192636 lido no log.)*
-4. **M1** (PROTOCOL_V=2) — muda o protocolo IPC: exige autorização antes de começar.
+4. **M1** (PROTOCOL_V=2) — autorizado pelo proprietário e implementado a 2026-12-28, **por integrar**: ver a secção M1.
 
 Em paralelo e desde já, na trilha humana: **6.0** (WLAN → cabo nos nós 2–5).
 

@@ -54,7 +54,9 @@ handshake é **por ligação**: autenticar um cliente não autentica outro.
   pedidos, respostas **e eventos** dessa ligação viajam nela.
 - Sem versão comum: `unsupported_version`, com os dois conjuntos no detalhe. A ligação continua viva e
   por negociar.
-- Depois do vínculo: outro `v` é `unsupported_version`; um segundo `hello` é `bad_request`.
+- Depois do vínculo: outro `v` é `unsupported_version`; um segundo `hello` é `bad_request`. O `v` é julgado
+  primeiro: numa ligação vinculada a outra versão, um segundo `hello` em `v:1` recebe `unsupported_version`.
+  Inalcançável enquanto `SUPORTADAS` for `[1]`; a confirmar antes do D6.
 - `version` devolve em `protocol` a versão **da ligação**.
 
 Hoje o daemon só fala a v1 (`proto::SUPORTADAS`).

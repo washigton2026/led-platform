@@ -31,7 +31,7 @@ O **mecanismo** existe desde 2026-09-04 (`1030a7e`): a máscara vive no `OutputM
 escape por device, e as decisões 1–5, 7 e 8 do ADR-0017 estão implementadas e testadas. O que
 **não** existe é a superfície pela qual um operador o aciona — a decisão 6 (duas fases + log
 auditável) exige a v2 do IPC, e `SUPORTADAS` é `[1]`
-(`crates/led-daemon-bin/src/proto.rs:17`). O **D6** do roadmap é o botão, e continua aberto.
+(`crates/led-daemon-bin/src/proto.rs:27`). O **D6** do roadmap é o botão, e continua aberto.
 
 > **decidido ≠ construído, e construído ≠ acionável.** Se hoje precisa do palco preto, use os
 > meios da instalação (dimmer, corte de alimentação, cena preta na timeline). Não procure um
