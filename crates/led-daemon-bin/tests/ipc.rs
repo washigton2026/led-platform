@@ -513,11 +513,20 @@ fn antes_do_vinculo_responde_se_em_v1() {
     }
 }
 
-/// **D-M1-1** — a injecção é só dos testes.
+/// **D-M1-1** — a injecção é só dos testes, e os clientes não escrevem o envelope à mão.
 #[test]
-fn a_producao_so_negoceia_suportadas() {
+fn a_producao_so_negoceia_suportadas_e_nao_escreve_o_envelope_a_mao() {
     let main = include_str!("../src/main.rs");
     assert!(main.contains("Server::bind("), "extração vazia seria um gate vacuoso (KB-012)");
     assert!(!main.contains("com_versoes"), "main.rs tem de negociar proto::SUPORTADAS");
     assert!(!include_str!("../src/run.rs").contains("com_versoes"));
+
+    let clientes = [
+        ("ledctl.rs", include_str!("../src/bin/ledctl.rs")),
+        ("console ipc.rs", include_str!("../../led-console-bin/src/ipc.rs")),
+    ];
+    for (nome, fonte) in clientes {
+        assert!(fonte.contains("pedido_line("), "{nome}: extração vazia (KB-012)");
+        assert!(!fonte.contains(r#""v":"#), "{nome} escreve o envelope à mão; usa proto::pedido_line");
+    }
 }
