@@ -30,7 +30,7 @@ procurar, não o que fazer em palco.
 O **mecanismo** existe desde 2026-09-04 (`1030a7e`): a máscara vive no `OutputManager`, com
 escape por device, e as decisões 1–5, 7 e 8 do ADR-0017 estão implementadas e testadas. O que
 **não** existe é a superfície pela qual um operador o aciona — a decisão 6 (duas fases + log
-auditável) exige `PROTOCOL_V = 2`, e `PROTOCOL_V` é 1
+auditável) exige a v2 do IPC, e `SUPORTADAS` é `[1]`
 (`crates/led-daemon-bin/src/proto.rs:17`). O **D6** do roadmap é o botão, e continua aberto.
 
 > **decidido ≠ construído, e construído ≠ acionável.** Se hoje precisa do palco preto, use os
@@ -172,13 +172,12 @@ não este requisito.
 | Pendência | Tipo | Bloqueia |
 |---|---|---|
 | ~~máscara no `OutputManager` + escape por device~~ | ✅ **feito** em `1030a7e` (2026-09-04) | — |
-| **ADR-0031 → `PROTOCOL_V = 2`** — a negociação de versão do IPC | governança + código | a decisão 6, e por consequência o D6 |
+| ~~ADR-0031 — a negociação de versão do IPC~~ | ✅ **feito** no M1 (2026-12-28) | — |
 | **D6** — botão + confirmação em duas fases + log auditável na consola | código | as secções 0 e 2 |
 | **9.C** — medir o estado das saídas do controlador após perda de link | hardware | a secção 4.2 |
 
-A ordem importa e não é negociável: `PROTOCOL_V` é 1, e a Emenda 3 do ADR-0027 exige 2 para um
-comando novo. Subir para 2 hoje parte `ledctl` e o console no parser. **Implementar o ADR-0031
-é o passo anterior a qualquer superfície de operador para o blackout.**
+A Emenda 3 do ADR-0027 exige a v2 para um comando novo. A negociação do ADR-0031 já existe: um cliente
+antigo continua a falar v1 quando a v2 entrar em `SUPORTADAS`, que é o que o comando do D6 fará.
 
 Sobre a 9.C, um aviso que é decisão registada e não interpretação: se a medição mostrar que o
 controlador **não** apaga, a decisão 9 **não fica automaticamente implementada**. É falha de

@@ -1,12 +1,10 @@
 # ADR-0031 — Negociação de versão no handshake: o `hello` é o chão, e a ligação tem um dialecto
 
-- **Estado:** 🟢 **aceito** — a **derivação** do `accepts` está implementada (decisão 2, metade
-  emissora): no `hello` (`crates/led-daemon-bin/src/server.rs:306`, fatia 1-A, `3da3b8a`) e na
-  recusa por versão (`crates/led-daemon-bin/src/proto.rs:176`, fatia 1-B, `b1dbac3`), as duas
-  derivadas de `proto::SUPORTADAS`. 🟡 **A decisão 2 está incompleta:** o daemon **não lê** o
-  `accepts` do pedido — a metade bilateral fecha com a decisão 3. ⬜ **Decisões 1, 3, 4, 5, 6 e
-  7 por implementar** — exigem estado de versão **por ligação** e uma segunda versão suportada;
-  `SUPORTADAS` tem um só elemento e `PROTOCOL_V` é 1.
+- **Estado:** 🟢 **aceito e implementado** no M1 (2026-12-28), decisões **1–7**: estado de versão por
+  ligação (`EstadoDaLigacao`), `negociar` = `max(∩)`, emissores que **exigem** a `Versao`
+  (`crates/led-daemon-bin/src/{proto,server}.rs`), e os dois clientes a falar na versão vinculada.
+  **`SUPORTADAS` continua `[1]`:** a v2 entra com o primeiro comando que a exija (o blackout do
+  D6). Ver a **Emenda 1**, no fim. O corpo abaixo descreve o código **anterior** ao M1.
 - **Data:** 2026-08-31
 - **Decide sobre:** o handshake do IPC (`led-daemon-bin`: `proto.rs`, `server.rs`) e os dois
   clientes (`ledctl`, `led-console-bin`). **Não** toca `led-daemon` (ADR-0023, congelado),
@@ -250,3 +248,33 @@ do ADR-0027 já escreveu, e este ADR herda-o sem o enfraquecer.
 
 Se alguma vez existir um daemon que não fale v1, a decisão 1 cai e este ADR tem de ser
 revisto por inteiro — o chão é o que sustenta as decisões 3 e 6.
+
+## Emenda 1 (2026-12-28) — o que a implementação do M1 fixou
+
+**Estado:** decisões D-M1-1 a D-M1-6, aprovadas pelo proprietário a 2026-12-28.
+
+1. **A v2 entra em produção com o primeiro comando v2, não antes.** O «gatilho» deste ADR é o
+   blackout do D6. O mecanismo fica pronto e é provado com um conjunto **injectado**
+   (`Server::com_versoes(&[1, 2])`); um gate estrutural impede o `main.rs`/`run.rs` de o usar.
+2. **Depois do vínculo, só se aceita a versão vinculada.** Uma linha noutro `v`, mesmo suportado,
+   é `unsupported_version`, e o detalhe nomeia o dialecto da ligação. A ligação continua viva.
+3. **Um segundo `hello` não renegoceia:** `bad_request`, ligação viva, dialecto inalterado. Mudá-lo
+   deixaria um subscritor já registado a receber eventos na versão antiga. *Muda o comportamento
+   anterior*, em que um segundo `hello` era aceite em silêncio. Um `hello` **recusado** não vincula:
+   o cliente pode tentar outra vez.
+4. **A resposta ao `hello` ganha `"protocol":N`** — a versão escolhida, dita pelo daemon. O cliente
+   lê-a em vez de recalcular o `max`. Campo aditivo; ausente ⇒ v1 (daemon anterior ao M1). A
+   própria resposta ao `hello` sai em `v:1`; a linha seguinte já vai em `N`.
+5. **Forma do `accepts`:** array de inteiros ≥ 1, no máximo 16 entradas; fora disso, `bad_request`.
+   A lista vazia tem forma válida e cai na decisão 4 (`unsupported_version`).
+6. **Dívida registada**, encontrada na auditoria e fora do M1: TD-045 (token de confirmação
+   global), TD-046 (`engine_busy` de um comando que ainda vai ser aplicado) e TD-047 (ligações e
+   filas de eventos sem limite).
+
+A constante global `PROTOCOL_V` deixou de existir no código. Nos documentos, «`PROTOCOL_V = 2`»
+passa a ler-se «a v2 em `SUPORTADAS`».
+
+**Invariantes → testes** (`crates/led-daemon-bin/tests/ipc.rs` e `proto.rs`): 1 `o_hello_em_v1_…` ·
+2 `accepts_ausente_…` · 3 `o_accepts_do_hello_e_derivado_…` · 4
+`duas_ligacoes_falam_dialectos_diferentes_em_respostas_e_eventos` · 5
+`sem_interseccao_a_ligacao_continua_viva_e_por_negociar` · 6 `versao_desconhecida_…`.

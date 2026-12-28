@@ -52,7 +52,7 @@ Levantei o que existe hoje como comandável. O resultado é pequeno, e isso muda
 | carregar/trocar show sem reiniciar | ✅ | `Cmd::Load { path, assume_integrity }` / `Cmd::Unload` (`proto.rs:94-95`), na UI desde 2026-08-14. `assume_integrity` é afirmação do operador, **nunca verificação** |
 | mudar calibração ao vivo | ❌ | `Hal::with_calibration` é **construtor**; não há setter em runtime |
 | grand master / intensidade global | ❌ | não existe |
-| blackout | 🟡 | **decidido** ([ADR-0017](../adr/0017-blackout-intencional-vs-heartbeat.md), 2026-09-01): a máscara vive no `OutputManager`, **a jusante** de `heartbeat.record()` — o preto persiste sem ser gravado. **Máscara implementada** em 2026-09-04 (`1030a7e`), com o escape por device. **Falta o comando de operador:** é o D6 (botão + duas fases + log), e a decisão 6 exige `PROTOCOL_V = 2` — ver ADR-0031: **aceite**, com a metade **emissora** da decisão 2 implementada (o `accepts` derivado de `SUPORTADAS`, `led-daemon-bin/src/server.rs:306` e `proto.rs:176`), e as decisões 1 e 3–7 **por implementar** — falta o estado de versão **por ligação** e uma segunda versão em `SUPORTADAS` |
+| blackout | 🟡 | **decidido** ([ADR-0017](../adr/0017-blackout-intencional-vs-heartbeat.md), 2026-09-01): a máscara vive no `OutputManager`, **a jusante** de `heartbeat.record()` — o preto persiste sem ser gravado. **Máscara implementada** em 2026-09-04 (`1030a7e`), com o escape por device. **Falta o comando de operador:** é o D6 (botão + duas fases + log), e a decisão 6 exige a v2 do IPC. A negociação (ADR-0031) está implementada; a v2 entra em `SUPORTADAS` com esse comando |
 
 **Consequência para o roadmap — atualizada em 2026-09-02.** A versão anterior desta secção
 dizia que a superfície de transporte *"ainda não foi projetada"* e que *"deve virar ADR próprio"*.
@@ -82,8 +82,8 @@ Uma mensagem por linha (JSON delimitado por `\n`), request/response correlaciona
 
 ```jsonc
 // handshake — primeira mensagem, obrigatória
-{"v": 1, "id": 0, "cmd": "hello", "client": "lumyx-console/0.1"}
-{"v": 1, "id": 0, "ok": true, "engine": "lumyx/…", "accepts": [1]}
+{"v": 1, "id": 0, "cmd": "hello", "client": "lumyx-console/0.1", "accepts": [1]}
+{"v": 1, "id": 0, "ok": true, "engine": "lumyx/…", "accepts": [1], "protocol": 1}
 
 // comando
 {"v": 1, "id": 7, "cmd": "device.reboot", "args": {"device": 3}, "confirm": "<token>"}

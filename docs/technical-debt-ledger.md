@@ -2595,3 +2595,78 @@ falsification_required: |
   Controlo negativo: remover a chamada à guarda → vermelho.
 review_by: 2026-12-31
 ```
+
+---
+
+## TD-045 — O token de confirmação em duas fases é global: não pertence a uma ligação nem a um comando, e não expira
+
+```yaml
+td_id:     TD-045
+title:     "O `pending_token` do `ControlPlane` é um só para o daemon inteiro. Uma ligação pode consumir o token pedido por outra, um pedido novo invalida o pendente, e o token não diz que ação confirma"
+severity:  Medium
+status:    open
+origin:    "Auditoria do desenho do M1 (2026-12-28, só leitura sobre 8016111), achado registado por decisão do proprietário (D-M1-6). Por leitura, não executado."
+source_files: crates/led-daemon-bin/src/server.rs
+context: |
+  `new_token` guarda uma única `Option<String>` partilhada; `take_token` só compara o texto. O comentário fala em
+  «curta validade», mas não há prazo nenhum no código. Hoje só o `shutdown` o usa.
+impact: |
+  Dois operadores a confirmar ao mesmo tempo estorvam-se. Com o blackout do D6 no mesmo mecanismo, um token
+  emitido para uma ação serviria para confirmar a outra.
+required_fix: |
+  Token ligado à ligação e ao comando, com prazo. Antes do D6 (M2, passo 2.1), que é o segundo utilizador.
+falsification_required: |
+  Um token pedido pela ligação A, ou para outro comando, ou fora do prazo, é recusado. Controlo negativo: retirar
+  cada uma das três condições → vermelho.
+review_by: 2027-01-31
+```
+
+---
+
+## TD-046 — `engine_busy` pode ser a resposta a um comando que ainda vai ser aplicado
+
+```yaml
+td_id:     TD-046
+title:     "Ao fim do `REPLY_TIMEOUT` (5 s) o cliente recebe `engine_busy`, mas o `Job` continua na fila e o laço aplica-o quando lá chegar"
+severity:  Medium
+status:    open
+origin:    "Auditoria do desenho do M1 (2026-12-28, só leitura sobre 8016111), achado registado por decisão do proprietário (D-M1-6). Por leitura, não executado."
+source_files: crates/led-daemon-bin/src/server.rs, crates/led-daemon-bin/src/run.rs
+context: |
+  `handle_connection` desiste em `recv_timeout(REPLY_TIMEOUT)` sem retirar o `Job`. O `drain_jobs` do `run.rs`
+  aplica-o na mesma, e o `reply.send` falha em silêncio.
+impact: |
+  O operador lê uma recusa, e a ação acontece depois. Se repetir o comando, pode acontecer duas vezes. Só com o
+  laço parado mais de 5 s; não observado.
+required_fix: |
+  O `Job` abandonado não é aplicado (marca de cancelamento lida pelo laço), ou a resposta diz que o desfecho é
+  desconhecido. O blackout do D6 não deve depender desta fila.
+falsification_required: |
+  Com o laço parado além do prazo, o comando que recebeu `engine_busy` não altera o runtime quando o laço retoma.
+  Controlo negativo: retirar o cancelamento → vermelho.
+review_by: 2027-01-31
+```
+
+---
+
+## TD-047 — O socket de controlo não limita ligações, nem a fila de eventos de cada subscritor
+
+```yaml
+td_id:     TD-047
+title:     "Cada ligação cria uma thread sem teto, e cada `subscribe` cria um canal `mpsc` ilimitado: um subscritor que não lê faz a fila crescer enquanto a ligação durar"
+severity:  Low
+status:    open
+origin:    "Auditoria do desenho do M1 (2026-12-28, só leitura sobre 8016111), achado registado por decisão do proprietário (D-M1-6). Por leitura, não executado."
+source_files: crates/led-daemon-bin/src/server.rs
+context: |
+  `Server::spawn` faz uma thread por `accept`; o `Cmd::Subscribe` usa `mpsc::channel()`. O `broadcast` só poda
+  ligações mortas, não as lentas. Um segundo `subscribe` na mesma ligação regista outro canal e duplica os eventos.
+impact: |
+  Memória e threads a crescer com um cliente defeituoso. O socket é `0o600`, por isso só o próprio dono o provoca.
+required_fix: |
+  Teto de ligações e canal limitado, com perda contada e reportada (como o `console.dropped`, ADR-0026 §13).
+falsification_required: |
+  Um subscritor que não lê: a memória da fila fica limitada e a perda é contada. A ligação acima do teto é
+  recusada. Controlo negativo: voltar ao canal ilimitado → vermelho.
+review_by: 2027-01-31
+```
