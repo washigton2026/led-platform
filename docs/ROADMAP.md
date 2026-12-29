@@ -672,7 +672,7 @@ primeiro comando do D6 (2.1).
 
 | # | Passo | Tipo | Aceitação |
 |---|---|---|---|
-| 2.1 | **D6** — botão + **confirmação em duas fases** (decisão 6 do ADR-0017; exige M1) | 🟢 | teste do fluxo de duas fases |
+| 2.1 | **D6** — botão + **confirmação em duas fases** (decisão 6 do ADR-0017; exige M1) | 🟢 | teste do fluxo de duas fases; segundo `hello` em `v:1` numa ligação v2 confirmado e testado (ADR-0031, Emenda 1, ponto 3) |
 | 2.2 | **D6** — **log auditável** de cada blackout (quem/quando/estado) | 🟢 | entrada no log por comando |
 | 2.3 | **D6** — **sem atalho de teclado** nesta fatia (decisão 10) | 🟢 | teste que prova a ausência |
 | 2.4 | **TD-013**: autenticar o artefacto recortado **antes** do playback | 🟢 | teste com artefacto adulterado é recusado |

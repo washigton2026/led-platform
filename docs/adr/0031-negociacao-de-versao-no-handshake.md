@@ -261,7 +261,9 @@ revisto por inteiro — o chão é o que sustenta as decisões 3 e 6.
 3. **Um segundo `hello` não renegoceia:** `bad_request`, ligação viva, dialecto inalterado. Mudá-lo
    deixaria um subscritor já registado a receber eventos na versão antiga. *Muda o comportamento
    anterior*, em que um segundo `hello` era aceite em silêncio. Um `hello` **recusado** não vincula:
-   o cliente pode tentar outra vez.
+   o cliente pode tentar outra vez. *Exceção:* o `v` é julgado antes do comando (ponto 2), por isso
+   numa ligação vinculada a outra versão um segundo `hello` em `v:1` recebe `unsupported_version`.
+   Inalcançável enquanto `SUPORTADAS` for `[1]`; confirmar e testar com o D6 (ROADMAP 2.1).
 4. **A resposta ao `hello` ganha `"protocol":N`** — a versão escolhida, dita pelo daemon. O cliente
    lê-a em vez de recalcular o `max`. Campo aditivo; ausente ⇒ v1 (daemon anterior ao M1). A
    própria resposta ao `hello` sai em `v:1`; a linha seguinte já vai em `N`.

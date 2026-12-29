@@ -31,7 +31,7 @@ O **mecanismo** existe desde 2026-09-04 (`1030a7e`): a máscara vive no `OutputM
 escape por device, e as decisões 1–5, 7 e 8 do ADR-0017 estão implementadas e testadas. O que
 **não** existe é a superfície pela qual um operador o aciona — a decisão 6 (duas fases + log
 auditável) exige a v2 do IPC, e `SUPORTADAS` é `[1]`
-(`crates/led-daemon-bin/src/proto.rs:27`). O **D6** do roadmap é o botão, e continua aberto.
+(`crates/led-daemon-bin/src/proto.rs`). O **D6** do roadmap é o botão, e continua aberto.
 
 > **decidido ≠ construído, e construído ≠ acionável.** Se hoje precisa do palco preto, use os
 > meios da instalação (dimmer, corte de alimentação, cena preta na timeline). Não procure um
@@ -74,7 +74,7 @@ desarma, não:
 - ✅ **Fade instantâneo.** Um mecanismo de segurança não pode ter uma janela em que o palco
   ainda ilumina. Provado por `o_fade_e_instantaneo_o_primeiro_frame_ja_sai_preto`.
 - ⬜ **Duas fases + log auditável** para desarmar, como o `shutdown` já faz hoje
-  (`crates/led-daemon-bin/tests/ipc.rs:251`). **Não implementado** — é a decisão 6, e exige
+  (`shutdown_exige_confirmacao_em_duas_fases`, em `crates/led-daemon-bin/tests/ipc.rs`). **Não implementado** — é a decisão 6, e exige
   `PROTOCOL_V = 2`. Hoje o desarme existe como chamada interna (`blackout_levantar`), sem
   confirmação nem log, porque ainda não há operador que o possa invocar.
 - ⬜ **Sem atalho de teclado** nesta fatia. Não há como armá-lo por engano com a mão no
