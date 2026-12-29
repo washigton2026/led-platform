@@ -70,10 +70,10 @@ ENCERRAMENTO:
 
 PRÉ-VOO:
     COM --output o pré-voo é REAL: WifiBlockGuard (ADR-0005, WiFi proibido ao
-    vivo) e descoberta ArtPoll dos controladores. Sonda de rede FALHADA numa
-    plataforma suportada BLOQUEIA (TD-029; --assume-no-wifi afirma o contrário,
-    por execução); só numa plataforma NÃO suportada prossegue COM AVISO — e o
-    journal nunca diz `verificado` quando não verificou.
+    vivo) e descoberta ArtPoll dos controladores. Sonda de rede FALHADA, ou uma
+    plataforma SEM sonda, BLOQUEIA (TD-029, TD-040; --assume-no-wifi afirma que
+    não há WiFi, por execução) — e o journal nunca diz `verificado` quando não
+    verificou.
 
 HEARTBEAT:
     Pause/Stop/Finished NÃO apagam o palco: o último frame válido é reenviado

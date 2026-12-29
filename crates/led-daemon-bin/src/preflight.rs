@@ -17,13 +17,13 @@
 //! ## Sonda indisponível ≠ sonda falhada ≠ sonda reprovada
 //!
 //! Se a sonda não consegue medir, não se pode concluir nada — nem "há WiFi" nem "não há". Há
-//! dois casos, e só um deles foi alguma vez decidido:
+//! dois casos, e ambos bloqueiam:
 //!
-//! - **`ProbeUnavailable` — não há sonda para esta plataforma.** É o caso que o ADR-0005
-//!   («Consequências») tornou não-fatal em 2026-06-25: **prossegue com aviso**
-//!   (`network_unverified`), para não bloquear ambientes sem hardware.
-//! - **`ProbeFailed` — a plataforma é suportada e a sonda falhou** (TD-029). Nunca foi
-//!   decidido como não-fatal, e por isso **bloqueia** (`network_probe_failed`). O operador pode
+//! - **`ProbeUnavailable` — não há sonda para esta plataforma.** O ADR-0005 («Consequências»)
+//!   tornou-o não-fatal em 2026-06-25; desde o TD-040 (Q4) **bloqueia** (`network_unverified`),
+//!   e o operador pode afirmar com `--assume-no-wifi`, como no caso seguinte.
+//! - **`ProbeFailed` — a plataforma é suportada e a sonda falhou** (TD-029):
+//!   **bloqueia** (`network_probe_failed`). O operador pode
 //!   AFIRMAR que não há WiFi com `--assume-no-wifi`, por execução; cada pré-voo que o use
 //!   regista `network_assumed_by_operator` com a causa da falha. A flag **nunca** desbloqueia
 //!   WiFi ativo, e quando a sonda verifica fica `network_override_unused`.
