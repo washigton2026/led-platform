@@ -15,6 +15,9 @@
 //! 3. **Nunca entra em pânico.** Toda a entrada malformada vira `Err`. Um `unwrap` neste
 //!    ficheiro seria um vetor de negação de serviço.
 
+// TD-040 (accept v4): sem ponto autorizado neste módulo — nenhum socket.
+#![cfg_attr(not(test), forbid(clippy::disallowed_types, clippy::disallowed_methods))]
+
 use std::collections::BTreeMap;
 use std::fmt;
 

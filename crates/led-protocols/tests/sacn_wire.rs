@@ -1,6 +1,8 @@
 //! Proves the E1.31 driver puts correct bytes on the wire, with per-universe sequencing.
 //! Sends to a real UDP socket on localhost and parses what arrives.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use std::net::UdpSocket;
 use std::time::Duration;
 

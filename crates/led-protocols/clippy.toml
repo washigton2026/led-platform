@@ -1,0 +1,25 @@
+# TD-040 (accept v4): cada socket deste crate é um ponto autorizado com `#[expect]` próprio, contado pelo gate
+# `output::tests::os_lints_de_saida_so_cedem_nos_pontos_autorizados` do led-daemon-bin. Uma primitiva nova, mesmo com o
+# tipo renomeado (`use … as`), não passa o clippy sem um `expect` novo — e um `expect` novo reprova o gate.
+disallowed-types = [
+    { path = "std::net::UdpSocket", reason = "TD-040: socket de saída" },
+    { path = "std::net::TcpStream", reason = "TD-040: socket de saída" },
+    { path = "std::net::TcpListener", reason = "TD-040: socket" },
+    { path = "tokio::net::UdpSocket", reason = "TD-040: socket de saída" },
+    { path = "tokio::net::TcpStream", reason = "TD-040: socket de saída", allow-invalid = true },
+    { path = "tokio::net::TcpListener", reason = "TD-040: socket", allow-invalid = true },
+    { path = "socket2::Socket", reason = "TD-040: socket de saída", allow-invalid = true },
+]
+disallowed-methods = [
+    { path = "std::net::UdpSocket::bind", reason = "TD-040: socket de saída" },
+    { path = "std::net::UdpSocket::connect", reason = "TD-040: socket de saída" },
+    { path = "std::net::UdpSocket::send", reason = "TD-040: socket de saída" },
+    { path = "std::net::UdpSocket::send_to", reason = "TD-040: socket de saída" },
+    { path = "std::net::TcpStream::connect", reason = "TD-040: socket de saída" },
+    { path = "std::net::TcpStream::connect_timeout", reason = "TD-040: socket de saída" },
+    { path = "std::net::TcpListener::bind", reason = "TD-040: socket" },
+    { path = "tokio::net::UdpSocket::bind", reason = "TD-040: socket de saída" },
+    { path = "tokio::net::UdpSocket::connect", reason = "TD-040: socket de saída" },
+    { path = "tokio::net::UdpSocket::send", reason = "TD-040: socket de saída" },
+    { path = "tokio::net::UdpSocket::send_to", reason = "TD-040: socket de saída" },
+]

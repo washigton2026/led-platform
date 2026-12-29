@@ -10,6 +10,8 @@
 //! pré-voo e do `Arm`. O `PreflightReport` do ADR-0023 continua com três campos e **não foi
 //! tocado**: um profile inválido não precisa de um quarto campo, precisa de não abrir palco.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use led_core::PixelColor;
 use led_daemon::{ShowId, ShowRuntime, State};
 use led_daemon_bin::{
@@ -185,10 +187,10 @@ fn wifi_declarado_avisa_mas_nao_recusa_na_validacao_estatica() {
 ///
 /// A primeira versão chamava-se `um_profile_invalido_nunca_chega_a_ready` e **afirmava mais
 /// do que exercitava**: `preset-que-nao-existe` falha em `profile_by_name`, que é um ramo
-/// *anterior* ao `Stage::open`. Ao plantar o bug "profile inválido prossegue em vez de
+/// *anterior* ao `Stage::preparar`. Ao plantar o bug "profile inválido prossegue em vez de
 /// abortar", este teste **passou** — o ramo que o bug tocava não era o que ele percorria.
 ///
-/// O ramo do `Stage::open` é guardado por `saida_impossivel_impede_o_arranque`
+/// O ramo do `Stage::preparar` é guardado por `saida_impossivel_impede_o_arranque`
 /// (`tests/e2e_output.rs`), que **reprova** com esse bug plantado. E a recusa por profile
 /// inválido é guardada por `cada_classe_de_erro_do_profile_impede_a_saida`, acima.
 ///

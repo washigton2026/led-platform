@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+#[expect(clippy::disallowed_types, reason = "TD-040: o socket tokio da primitiva ParallelSender")]
 use tokio::net::UdpSocket;
 use tokio::sync::watch;
 
@@ -50,6 +51,7 @@ impl FrameSlice {
 // ─── UniverseState ───────────────────────────────────────────────────────────
 
 /// All state owned by one universe's sending task.
+#[expect(clippy::disallowed_types, reason = "TD-040: a primitiva UniverseState guarda o seu socket")]
 pub struct UniverseState {
     pub universe:   u16,
     pub sequence:   u8,                      // per-universe, wrapping 0..=255
@@ -100,6 +102,7 @@ impl ParallelSender {
 
     /// Bind a socket and spawn a persistent task for `universe`. Call once per universe
     /// at startup — **never** inside the frame loop.
+    #[expect(clippy::disallowed_types, clippy::disallowed_methods, reason = "TD-040: a primitiva ParallelSender::add_universe abre o socket")]
     pub async fn add_universe(&mut self, universe: u16, addr: SocketAddr) -> std::io::Result<()> {
         let socket = Arc::new(UdpSocket::bind("0.0.0.0:0").await?);
         let (tx, rx) = watch::channel::<Option<FrameSlice>>(None);
@@ -148,6 +151,7 @@ impl Drop for ParallelSender {
 
 // ─── Per-universe task ────────────────────────────────────────────────────────
 
+#[expect(clippy::disallowed_methods, reason = "TD-040: o envio da primitiva ParallelSender")]
 async fn universe_task(
     mut state:    UniverseState,
     mut rx:       watch::Receiver<Option<FrameSlice>>,

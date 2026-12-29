@@ -249,6 +249,7 @@ pub struct DdpPacket<'a> {
 ///
 /// # Sequence number
 /// Per-device, wrapping byte — this is the canonical LUMYX invariant for DDP.
+#[expect(clippy::disallowed_types, reason = "TD-040: a primitiva DdpDevice guarda o seu socket")]
 pub struct DdpDevice {
     socket:     UdpSocket,
     target:     SocketAddr,
@@ -315,6 +316,7 @@ impl DdpDevice {
     /// property of **this host's** path to **that instance**, exactly like `address` and
     /// `first_universe`, which the same ADR kept out of the profile. It arrives here as data,
     /// from the caller — this crate keeps no dependency on `led-hardware-profile`.
+    #[expect(clippy::disallowed_methods, reason = "TD-040: a primitiva DdpDevice::bound liga o socket ao alvo")]
     pub fn bound(
         addr: SocketAddr,
         pixel_offset: u32,
@@ -362,6 +364,7 @@ impl DdpDevice {
 
     /// Send `pixels` to the device, automatically fragmenting if needed.
     /// Each fragment's byte offset is derived from `pixel_offset + fragment_start`.
+    #[expect(clippy::disallowed_methods, reason = "TD-040: o envio da primitiva DdpDevice")]
     pub fn send_pixels(&mut self, pixels: &[PixelColor]) -> std::io::Result<()> {
         let channels = self.format.channels();
         let max_px = self.max_pixels();

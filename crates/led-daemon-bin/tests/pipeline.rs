@@ -10,6 +10,8 @@
 //! ESP32-POE na rede. Confundir as duas coisas seria exatamente o falso-verde que o KB-012
 //! descreve — um teste verde que não exercita a propriedade que se afirma.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use led_core::PixelColor;
 use led_daemon_bin::{
     descriptor_from_path, profile_by_name, FrameSource, OutputConfig, OutputManager,
@@ -83,10 +85,9 @@ fn do_lumyx_ate_ao_fio_nos_tres_protocolos() {
             "sacn" => format!("{addr}@1"),
             _ => format!("{addr}@0"),
         };
-        let om = OutputManager::open(
-            OutputConfig::resolve(&perfil, &spec, px as usize).unwrap(),
-        )
-        .unwrap();
+        let cfg = OutputConfig::resolve(&perfil, &spec, px as usize).unwrap();
+        let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvo em loopback");
+        let om = OutputManager::open(cfg, &prova).unwrap();
         let mut src = FrameSource::open(&path).unwrap();
 
         // Percorre as três posições do show, como o laço faria.
@@ -112,15 +113,9 @@ fn seek_para_tras_atravessa_o_pipeline() {
     let path = escrever("gs42b.lumyx", &[(0, 1), (100, 2), (200, 3)], px);
     let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
     sock.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
-    let om = OutputManager::open(
-        OutputConfig::resolve(
-            &perfil_de("ddp"),
-            &sock.local_addr().unwrap().to_string(),
-            px as usize,
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let cfg = OutputConfig::resolve(&perfil_de("ddp"), &sock.local_addr().unwrap().to_string(), px as usize).unwrap();
+    let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvo em loopback");
+    let om = OutputManager::open(cfg, &prova).unwrap();
     let mut src = FrameSource::open(&path).unwrap();
 
     for (pos, esperado) in [(200u64, 3u8), (0, 1), (100, 2)] {

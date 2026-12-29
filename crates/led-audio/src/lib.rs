@@ -9,6 +9,7 @@
 //! - **`sample_rate` is explicit** — supplied to the [`Analyzer`] and carried out with the
 //!   features; bin↔Hz math ([`bands`]) uses it, never a hardcoded 44100.
 
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
 pub mod analyzer;
 pub mod bands;
 pub mod beat;

@@ -22,6 +22,11 @@
 //! o `shutdown` por IPC é entrega do GS3. Ctrl-C termina o processo, mas **abruptamente**:
 //! sem a linha final de estado nem o *flush* do journal.
 
+// TD-040 (accept v4): os sockets só abrem nos pontos autorizados; o gate conta cada `expect`.
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
+#![deny(clippy::disallowed_types, clippy::disallowed_methods)]
+#![cfg_attr(test, allow(clippy::disallowed_types, clippy::disallowed_methods))]
+
 pub mod json;
 pub mod hwcheck;
 pub mod limits;
@@ -37,6 +42,13 @@ pub mod source;
 pub mod stage;
 #[cfg(unix)]
 pub mod server;
+// TD-040 adenda 4 (P-a): os testes que, pela lib, ABREM saídas de rede com uma sonda injetada. Têm de ser testes
+// UNITÁRIOS: fora do `cfg(test)` deste crate a prova de uma sonda injetada é recusada no `OutputManager::open`.
+#[cfg(all(test, unix))]
+mod testes_sonda_de_rede;
+// TD-040 adenda 6, revisão 3: gates de estrutura (A), forbid do unsafe (B), censo do unsafe (C) e dependências (D).
+#[cfg(test)]
+mod testes_td040_estrutura;
 
 pub use journal::Journal;
 pub use loader::{descriptor_from_path, descriptor_from_reader, Integrity, LoadError};

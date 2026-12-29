@@ -13,6 +13,10 @@
 //! heartbeat never zeros, zero allocation on the hot path, Core reaches hardware only
 //! through `ProtocolOutput`.
 
+// TD-040 adenda 6 (P-c): sem `unsafe` no crate que emite a SaidaAutorizada — fecha `transmute`/`zeroed`/`MaybeUninit`
+// para fabricar a prova (A1-tm, A1-zeroed da ronda G2 sobre efefc28). Fixado pelo estrutural do saida_autorizada.rs.
+#![forbid(unsafe_code)]
+
 pub mod calibration;
 pub mod chaos;
 pub mod cluster;
@@ -25,6 +29,7 @@ pub mod metrics;
 pub mod net_time;
 pub mod network_guard;
 pub mod prometheus;
+pub mod saida_autorizada;
 pub mod shared_clock;
 pub mod sim;
 
@@ -39,6 +44,7 @@ pub use engine::Core;
 pub use hal::Hal;
 pub use heartbeat::{Heartbeat, HeartbeatHandle};
 pub use network_guard::{NetworkGuard, NetworkPolicyError, PermissiveGuard, WifiBlockGuard};
+pub use saida_autorizada::{AssumeNoWifi, Autorizacao, Origem, SaidaAutorizada};
 pub use metrics::MetricsEmitter;
 pub use observability::{
     ActiveSpan, AlertCondition, AlertEngine, AlertRule, AlertSeverity,

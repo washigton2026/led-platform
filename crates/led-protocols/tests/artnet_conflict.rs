@@ -1,6 +1,8 @@
 //! Proves source-conflict detection over the wire: a node's ArtPollReply is sent on UDP,
 //! parsed, and `find_conflicts` names the offending IP for an overlapping universe.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use std::net::{Ipv4Addr, UdpSocket};
 use std::time::Duration;
 

@@ -12,6 +12,9 @@
 //! avança — custa I/O num evento raro (o operador salta), e mantém a memória constante no
 //! caso comum (o show a correr). É a troca certa para palco.
 
+// TD-040 (accept v4): sem ponto autorizado neste módulo — nenhum socket.
+#![cfg_attr(not(test), forbid(clippy::disallowed_types, clippy::disallowed_methods))]
+
 use crate::loader::LoadError;
 use led_core::{LogicalFrame, PixelColor};
 use led_show_recorder::{ShowReader, ShowRecord};

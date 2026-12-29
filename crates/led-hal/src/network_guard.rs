@@ -30,16 +30,15 @@ pub enum NetworkPolicyError {
     /// (e.g. `["en0"]` on macOS, `["wlan0"]` on Linux).
     WifiActive { interfaces: Vec<String> },
 
-    /// There is **no probe for this platform** (neither macOS nor Linux). The show is
-    /// allowed to proceed but this should be surfaced as a WARNING to the operator —
-    /// this is the case ADR-0005 («Consequências») and ADR-0018 decided as non-fatal.
+    /// There is **no probe for this platform** (neither macOS nor Linux). Since TD-040 (Q4) the
+    /// guard issues no proof here, so opening a network output is refused unless the operator
+    /// affirms it with `--assume-no-wifi`. (ADR-0005 «Consequências» had first decided it as non-fatal.)
     ///
     /// It is **not** used when a probe exists and fails: that is [`Self::ProbeFailed`].
     ProbeUnavailable { reason: String },
 
     /// The platform **is supported**, but its probe failed to run (TD-029). Nothing can be
-    /// concluded — neither "WiFi is on" nor "WiFi is off" — and, unlike an unsupported
-    /// platform, this case was never decided as non-fatal: the caller must treat it as
+    /// concluded — neither "WiFi is on" nor "WiFi is off": the caller must treat it as
     /// a refusal unless the operator explicitly affirms otherwise.
     ProbeFailed { probe: &'static str, error: String },
 }
@@ -116,25 +115,97 @@ impl NetworkGuard for PermissiveGuard {
 /// ## Platform support
 /// | Platform | Probe method |
 /// |---|---|
-/// | macOS | `networksetup -listallhardwareports` + `ifconfig <iface>` `status:` of each Wi-Fi port |
+/// | macOS | `networksetup -listallhardwareports` + `ifconfig -v <iface>` `type:` and `status:` of EVERY listed port |
 /// | Linux | `/sys/class/net/*`: a directory is Wi-Fi if it has `wireless/`, `phy80211/`, `DEVTYPE=wlan` in `uevent`, or a `wl*` name; its state comes from `operstate` |
-/// | Other | `ProbeUnavailable` warning (allows show to proceed) |
+/// | Other | none: `ProbeUnavailable` (blocks; the operator may assert with `--assume-no-wifi`) |
 ///
 /// Fail-closed on macOS and Linux (TD-029, R8.5b/R8.5c): only an interface PROVEN active is `WifiActive`
 /// (never unblocked by the override); anything that cannot be read or recognised — a probe that fails to
 /// run, an `ifconfig` that fails or has no `status:`, an unreadable or unknown `operstate`, an unreadable
 /// `read_dir` entry or `metadata` — is INDETERMINATE and returns `ProbeFailed` (blocks; the operator may
 /// assert with `--assume-no-wifi`). Entries of `/sys/class/net` that are not directories (e.g.
-/// `bonding_masters`) are not interfaces. Not covered: a radio that shows none of the four signals.
-pub struct WifiBlockGuard;
+/// `bonding_masters`) are not interfaces. Not covered on Linux: a radio that shows none of the four signals.
+///
+/// macOS (TD-040): an empty or unrecognised port list, a port without `Device`, a `Device` without a port, contradictory
+/// `type:` or `status:` lines, and an active port whose `type:` is not a known cable are INDETERMINATE too. Not covered: an
+/// interface that `networksetup` does not list at all (including a list cut short at a block boundary), and a radio that
+/// reports `type: Ethernet` under a name with no hint of radio.
+///
+/// TD-040 (Q8 (i)): the guard has a SOURCE. Production builds it with [`WifiBlockGuard::real`] — the platform probe
+/// above. Tests inject the same pure rules over a fixture (`com_sysfs`, `com_comandos`) or the unsupported-platform
+/// answer (`nao_suportada`, P1); a structural test (`saida_autorizada`) fixes that no production source of the
+/// workspace calls them. The source is named in [`NetworkGuard::name`], so the journal says which one measured.
+pub struct WifiBlockGuard {
+    fonte: Fonte,
+}
+
+/// Uma linha de `networksetup -listallhardwareports` injetada (a lista de portas, ou o erro da corrida).
+type Portas = std::sync::Arc<dyn Fn() -> Result<String, NetworkPolicyError> + Send + Sync>;
+/// Um `ifconfig <iface>` injetado: `None` se não correu, `Some((exit ok, stdout))` caso contrário.
+type Ifconfig = std::sync::Arc<dyn Fn(&str) -> Option<(bool, String)> + Send + Sync>;
+
+/// De onde vem a medição. Só `Real` em produção (estrutural `nenhuma_fonte_injetada_em_producao`).
+enum Fonte {
+    /// A sonda da plataforma (`probe_wifi`).
+    Real,
+    /// A regra Linux sobre um diretório com o formato de `/sys/class/net`.
+    Sysfs(std::path::PathBuf),
+    /// A regra macOS com as duas corridas por parâmetro.
+    Comandos { portas: Portas, ifconfig: Ifconfig },
+    /// A resposta de uma plataforma sem sonda (D1).
+    NaoSuportada,
+}
+
+impl WifiBlockGuard {
+    /// A guarda de produção: a sonda da plataforma.
+    /// TD-040 adenda 4 (P-a, proveniência): `true` sse esta guarda mede com a sonda REAL do SO. Decide-se pela `Fonte`,
+    /// um campo privado que só os construtores deste módulo escrevem — nunca pelo nome (`name()`), que é só texto.
+    pub(crate) fn sonda_real(&self) -> bool {
+        match self.fonte {
+            Fonte::Real => true,
+            Fonte::Sysfs(_) | Fonte::Comandos { .. } | Fonte::NaoSuportada => false,
+        }
+    }
+
+    pub fn real() -> Self {
+        WifiBlockGuard { fonte: Fonte::Real }
+    }
+
+    /// Só testes: a regra Linux sobre `raiz` (um diretório com o formato de `/sys/class/net`).
+    pub fn com_sysfs(raiz: std::path::PathBuf) -> Self {
+        WifiBlockGuard { fonte: Fonte::Sysfs(raiz) }
+    }
+
+    /// Só testes: a regra macOS com a corrida do `networksetup` e as do `ifconfig` por parâmetro.
+    pub fn com_comandos(portas: Portas, ifconfig: Ifconfig) -> Self {
+        WifiBlockGuard { fonte: Fonte::Comandos { portas, ifconfig } }
+    }
+
+    /// Só testes (P1): a resposta de uma plataforma sem sonda. Nunca emite prova sem o override (Q4).
+    pub fn nao_suportada() -> Self {
+        WifiBlockGuard { fonte: Fonte::NaoSuportada }
+    }
+}
 
 impl NetworkGuard for WifiBlockGuard {
     fn check(&self) -> Result<(), NetworkPolicyError> {
-        probe_wifi()
+        match &self.fonte {
+            Fonte::Real => probe_wifi(),
+            Fonte::Sysfs(raiz) => probe_sysfs(raiz),
+            Fonte::Comandos { portas, ifconfig } => probe_macos_com(|| portas(), |i| ifconfig(i)),
+            Fonte::NaoSuportada => Err(NetworkPolicyError::ProbeUnavailable {
+                reason: "sonda injetada: plataforma nao suportada".to_string(),
+            }),
+        }
     }
 
     fn name(&self) -> &'static str {
-        "WifiBlockGuard (WiFi-forbidden enforcement)"
+        match &self.fonte {
+            Fonte::Real => "WifiBlockGuard (WiFi-forbidden enforcement)",
+            Fonte::Sysfs(_) => "WifiBlockGuard [sonda injetada: sysfs]",
+            Fonte::Comandos { .. } => "WifiBlockGuard [sonda injetada: comandos macOS]",
+            Fonte::NaoSuportada => "WifiBlockGuard [sonda injetada: nao suportada]",
+        }
     }
 }
 
@@ -164,7 +235,6 @@ fn probe_wifi() -> Result<(), NetworkPolicyError> {
 // ATIVA é `WifiActive`, que o override nunca desbloqueia (ADR-0005).
 
 /// O que a sonda conseguiu saber de UMA interface WiFi.
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EstadoWifi {
     /// Comprovadamente ativa.
@@ -176,7 +246,6 @@ enum EstadoWifi {
 }
 
 /// Junta os estados das interfaces num veredito: ativa vence indeterminada, que vence desligada.
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 fn veredito_wifi(
     sonda: &'static str,
     estados: Vec<(String, EstadoWifi, String)>,
@@ -229,11 +298,11 @@ fn portas_da_corrida(corrida: std::io::Result<std::process::Output>) -> Result<S
     Ok(String::from_utf8_lossy(&saida.stdout).to_string())
 }
 
-/// macOS: `ifconfig <iface>` — `None` se não correu; `Some((exit ok, stdout))` caso contrário. Só corre o comando;
+/// macOS: `ifconfig -v <iface>` (o `-v` traz o `type:`) — `None` se não correu; `Some((exit ok, stdout))` caso contrário. Só corre o comando;
 /// a leitura da corrida é [`ifconfig_da_corrida`].
 #[cfg(target_os = "macos")]
 fn ifconfig_real(iface: &str) -> Option<(bool, String)> {
-    ifconfig_da_corrida(std::process::Command::new("/sbin/ifconfig").arg(iface).output())
+    ifconfig_da_corrida(std::process::Command::new("/sbin/ifconfig").args(["-v", iface]).output())
 }
 
 /// macOS: o resultado de correr o `ifconfig`: `None` se não correu, senão `(exit ok, stdout)` — o exit nunca se perde.
@@ -244,57 +313,104 @@ fn ifconfig_da_corrida(corrida: std::io::Result<std::process::Output>) -> Option
 }
 
 /// macOS: a regra inteira, com as duas sondas por PARÂMETRO (o padrão do `run_com`; TD-029 R8.5c).
-/// Para cada porta Wi-Fi, o estado do `ifconfig`: falhar, sair com erro ou não trazer `status:` é
-/// INDETERMINADO — nunca «inactive», e nunca filtrado (H13/H14b da ronda 14).
-#[cfg(any(test, target_os = "macos"))]
+/// Consulta CADA porta da lista, não só as que se chamam «Wi-Fi» (TD-040): quem diz o que a porta é, é o `type:`
+/// do `ifconfig -v` ([`estado_porta_macos`]). Uma lista sem portas não é «sem WiFi»: é uma sonda que não mediu.
 fn probe_macos_com(
     listar_portas: impl FnOnce() -> Result<String, NetworkPolicyError>,
     ifconfig: impl Fn(&str) -> Option<(bool, String)>,
 ) -> Result<(), NetworkPolicyError> {
-    let portas = listar_portas()?;
-    let estados = parse_macos_wifi_interfaces(&portas)
+    let portas = portas_macos(&listar_portas()?);
+    if portas.is_empty() {
+        return Err(NetworkPolicyError::ProbeFailed {
+            probe: "networksetup -listallhardwareports",
+            error: "nenhuma porta reconhecida na lista".to_string(),
+        });
+    }
+    let estados = portas
         .into_iter()
-        .map(|iface| {
+        .map(|(porta, device)| {
+            let Some(iface) = device else {
+                return (format!("«{porta}»"), EstadoWifi::Indeterminada, "porta sem Device".to_string());
+            };
             let saida = ifconfig(&iface);
-            let (estado, porque) = estado_ifconfig(saida.as_ref().map(|(ok, t)| (*ok, t.as_str())));
+            let (estado, porque) = estado_porta_macos(&porta, saida.as_ref().map(|(ok, t)| (*ok, t.as_str())));
             (iface, estado, porque)
         })
         .collect();
     veredito_wifi("ifconfig", estados)
 }
 
-/// Parse `networksetup -listallhardwareports` output to extract Wi-Fi interface names.
-/// A Wi-Fi port block looks like:
+/// Lê o `networksetup -listallhardwareports`: TODAS as portas, pelo nome, com o seu `Device` (`None` se a linha falta
+/// ou vem vazia). Um `Device` sem porta, ou a mais num bloco, não se perde: fica com o nome [`SEM_PORTA`]. Um bloco:
 /// ```text
 /// Hardware Port: Wi-Fi
 /// Device: en0
 /// Ethernet Address: xx:xx:xx:xx:xx:xx
 /// ```
-#[cfg(any(test, target_os = "macos"))]
-fn parse_macos_wifi_interfaces(output: &str) -> Vec<String> {
-    let mut ifaces = Vec::new();
-    let mut in_wifi_block = false;
-    for line in output.lines() {
-        let line = line.trim();
-        if line.starts_with("Hardware Port:") {
-            // Check if this port is a Wi-Fi port
-            let port_name = line.trim_start_matches("Hardware Port:").trim();
-            in_wifi_block = port_name.eq_ignore_ascii_case("wi-fi")
-                || port_name.eq_ignore_ascii_case("airport");
-        } else if in_wifi_block && line.starts_with("Device:") {
-            let device = line.trim_start_matches("Device:").trim().to_string();
-            if !device.is_empty() {
-                ifaces.push(device);
+fn portas_macos(output: &str) -> Vec<(String, Option<String>)> {
+    let mut portas: Vec<(String, Option<String>)> = Vec::new();
+    for linha in output.lines().map(str::trim) {
+        if let Some(nome) = linha.strip_prefix("Hardware Port:") {
+            portas.push((nome.trim().to_string(), None));
+        } else if let Some(device) = linha.strip_prefix("Device:").map(str::trim).filter(|d| !d.is_empty()) {
+            match portas.last_mut() {
+                Some((_, por_preencher @ None)) => *por_preencher = Some(device.to_string()),
+                _ => portas.push((SEM_PORTA.to_string(), Some(device.to_string()))),
             }
-            in_wifi_block = false;
         }
     }
-    ifaces
+    portas
+}
+
+/// macOS: o nome dado a um `Device` que não pertence a nenhuma porta da lista.
+const SEM_PORTA: &str = "(Device sem porta)";
+
+/// macOS: os `type:` do `ifconfig -v` RECONHECIDOS como cabo. Qualquer outro, ou nenhum, não prova que é cabo.
+const TIPOS_DE_CABO: [&str; 2] = ["Ethernet", "IP over Thunderbolt"];
+
+/// macOS: nomes de porta que sugerem rádio, em minúsculas. Um adaptador com driver próprio pode dizer
+/// `type: Ethernet`; o nome sozinho não prova que é WiFi, mas impede que se dê por cabo.
+const INDICIOS_DE_RADIO: [&str; 6] = ["wi-fi", "wifi", "airport", "wlan", "wireless", "802.11"];
+
+/// macOS: o estado, para a regra do WiFi, de UMA porta da lista.
+/// - É WiFi (nome «Wi-Fi»/«AirPort», ou `type: Wi-Fi`): vale o `status:`.
+/// - É cabo (tipo reconhecido e nome sem indício de rádio): não conta, como desligada.
+/// - Não se sabe: só o `status: inactive` a deixa passar; ativa ou ilegível é INDETERMINADA, nunca `Ativa`, porque
+///   não está PROVADO que é WiFi (o operador pode afirmar com `--assume-no-wifi`).
+/// - `type:` contraditórios, ou um `Device` sem porta ([`SEM_PORTA`]): a resposta não se percebe, e nem inativa passa. Só um
+///   WiFi provado ativo (pelo nome da porta, ou por um `type:` único) continua a ser `Ativa`.
+fn estado_porta_macos(porta: &str, saida: Option<(bool, &str)>) -> (EstadoWifi, String) {
+    let (estado, porque) = estado_ifconfig(saida);
+    let tipos = saida.filter(|(ok, _)| *ok).map(|(_, texto)| valores(texto, "type:")).unwrap_or_default();
+    let tipo = if tipos.len() == 1 { Some(tipos[0]) } else { None };
+    let e_wifi = porta.eq_ignore_ascii_case("wi-fi") || porta.eq_ignore_ascii_case("airport") || tipo == Some("Wi-Fi");
+    if !(e_wifi && estado == EstadoWifi::Ativa) {
+        if tipos.len() > 1 {
+            return (EstadoWifi::Indeterminada, format!("type: contraditorio ({}); {porque}", tipos.join(" / ")));
+        }
+        if porta == SEM_PORTA {
+            return (EstadoWifi::Indeterminada, format!("Device sem porta na lista; {porque}"));
+        }
+    }
+    if e_wifi {
+        return (estado, porque);
+    }
+    let nome = porta.to_lowercase();
+    let parece_radio = INDICIOS_DE_RADIO.iter().any(|i| nome.contains(i));
+    if !parece_radio && tipo.is_some_and(|t| TIPOS_DE_CABO.contains(&t)) {
+        return (EstadoWifi::Desligada, "cabo".to_string());
+    }
+    match estado {
+        EstadoWifi::Desligada => (estado, porque),
+        EstadoWifi::Ativa | EstadoWifi::Indeterminada => (
+            EstadoWifi::Indeterminada,
+            format!("porta «{porta}» de tipo {} nao reconhecida como cabo; {porque}", tipo.unwrap_or("ausente")),
+        ),
+    }
 }
 
 /// macOS: o estado de uma interface a partir do resultado do `ifconfig <iface>`.
 /// `None` = o `ifconfig` não correu; `Some((ok, stdout))` caso contrário.
-#[cfg(any(test, target_os = "macos"))]
 fn estado_ifconfig(saida: Option<(bool, &str)>) -> (EstadoWifi, String) {
     let Some((ok, texto)) = saida else {
         return (EstadoWifi::Indeterminada, "ifconfig nao correu".into());
@@ -302,22 +418,30 @@ fn estado_ifconfig(saida: Option<(bool, &str)>) -> (EstadoWifi, String) {
     if !ok {
         return (EstadoWifi::Indeterminada, "ifconfig com exit != 0".into());
     }
-    for linha in texto.lines() {
-        match linha.trim() {
-            "status: active" => return (EstadoWifi::Ativa, "status: active".into()),
-            "status: inactive" => return (EstadoWifi::Desligada, "status: inactive".into()),
-            _ => {}
+    match valores(texto, "status:")[..] {
+        ["active"] => (EstadoWifi::Ativa, "status: active".into()),
+        ["inactive"] => (EstadoWifi::Desligada, "status: inactive".into()),
+        [_, _, ..] => (EstadoWifi::Indeterminada, "linhas status: contraditorias".into()),
+        _ => (EstadoWifi::Indeterminada, "sem linha status: reconhecida".into()),
+    }
+}
+
+/// macOS: os valores DISTINTOS das linhas `<chave> <valor>` do `ifconfig`, pela ordem em que aparecem. Mais do que um é uma
+/// resposta contraditória: quem chama não escolhe a primeira.
+fn valores<'a>(texto: &'a str, chave: &str) -> Vec<&'a str> {
+    let mut vistos = Vec::new();
+    for v in texto.lines().filter_map(|l| l.trim().strip_prefix(chave)).map(str::trim) {
+        if !vistos.contains(&v) {
+            vistos.push(v);
         }
     }
-    (EstadoWifi::Indeterminada, "sem linha status: reconhecida".into())
+    vistos
 }
 
 /// Linux: os estados de `operstate` RECONHECIDOS como desligado. Só `up` é ativo.
-#[cfg(any(test, target_os = "linux"))]
 const OPERSTATE_DESLIGADO: [&str; 3] = ["down", "lowerlayerdown", "notpresent"];
 
 /// Linux: o estado de uma interface WiFi a partir do `operstate` lido (`None` = ilegível).
-#[cfg(any(test, target_os = "linux"))]
 fn estado_operstate(lido: Option<&str>) -> (EstadoWifi, String) {
     match lido.map(str::trim) {
         None => (EstadoWifi::Indeterminada, "operstate ilegivel".into()),
@@ -330,7 +454,6 @@ fn estado_operstate(lido: Option<&str>) -> (EstadoWifi, String) {
 /// Linux: a interface é WiFi? Basta UM sinal: `wireless/`, `phy80211/`, `DEVTYPE=wlan` no
 /// `uevent`, ou nome começado por `wl` (wlan*, wlp*, wlx*). Um `uevent` ilegível numa interface sem
 /// nenhum outro sinal é DÚVIDA — devolvida como `None`, e quem chama trata-a como indeterminada.
-#[cfg(any(test, target_os = "linux"))]
 fn e_wifi_linux(nome: &str, tem_wireless: bool, tem_phy80211: bool, uevent: Option<&str>) -> Option<bool> {
     if tem_wireless || tem_phy80211 || nome.starts_with("wl") {
         return Some(true);
@@ -339,7 +462,6 @@ fn e_wifi_linux(nome: &str, tem_wireless: bool, tem_phy80211: bool, uevent: Opti
 }
 
 /// Linux: o que se leu de UMA entrada de `/sys/class/net`.
-#[cfg(any(test, target_os = "linux"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum EntradaSysfs {
     /// Não é diretório (ex.: `bonding_masters`, um ficheiro do módulo bonding): não é interface.
@@ -352,7 +474,6 @@ enum EntradaSysfs {
 
 /// Linux: lê uma entrada. Só DIRETÓRIOS (seguindo o symlink — em /sys/class/net cada interface é um
 /// symlink para o diretório do dispositivo) contam como interface (R8.5c, `bonding_masters`).
-#[cfg(any(test, target_os = "linux"))]
 fn ler_entrada(p: &std::path::Path, nome: String) -> EntradaSysfs {
     use std::fs;
     match fs::metadata(p) {
@@ -370,7 +491,6 @@ fn ler_entrada(p: &std::path::Path, nome: String) -> EntradaSysfs {
 
 /// Linux: a regra sobre as entradas já lidas — as leituras chegam por PARÂMETRO, por isso uma entrada
 /// de `read_dir` ilegível é testável sem injeção no binário (H11 da ronda 14).
-#[cfg(any(test, target_os = "linux"))]
 fn classificar_entradas(
     sonda: &'static str,
     entradas: impl Iterator<Item = std::io::Result<EntradaSysfs>>,
@@ -399,7 +519,6 @@ fn classificar_entradas(
 
 /// Linux: a regra inteira sobre um diretório com o formato de `/sys/class/net`. O `probe_linux` passa a
 /// raiz real; os testes passam um diretório temporário.
-#[cfg(any(test, target_os = "linux"))]
 fn probe_sysfs(raiz: &std::path::Path) -> Result<(), NetworkPolicyError> {
     const SONDA: &str = "sysfs /sys/class/net";
 
@@ -415,7 +534,6 @@ fn probe_sysfs(raiz: &std::path::Path) -> Result<(), NetworkPolicyError> {
 
 /// Linux: cada entrada do `read_dir` → `EntradaSysfs`, pela ordem. Um `Err` do `read_dir` continua `Err` na MESMA
 /// posição — nunca desaparece nem vira outra coisa (H11; B1/B2 do falsificador R8.5c).
-#[cfg(any(test, target_os = "linux"))]
 fn mapear_entradas<E>(
     entradas: impl Iterator<Item = std::io::Result<E>>,
     ler: impl Fn(E) -> EntradaSysfs,
@@ -424,7 +542,6 @@ fn mapear_entradas<E>(
 }
 
 /// Linux: uma entrada real do `read_dir` — o caminho (o symlink, que `ler_entrada` segue) e o nome.
-#[cfg(any(test, target_os = "linux"))]
 fn ler_dir_entry(e: std::fs::DirEntry) -> EntradaSysfs {
     ler_entrada(&e.path(), e.file_name().to_string_lossy().to_string())
 }
@@ -684,7 +801,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "macos")]
     fn wifi_block_guard_does_not_panic_on_macos() {
-        let g = WifiBlockGuard;
+        let g = WifiBlockGuard::real();
         let result = g.check();
         // We don't assert Ok/Err because the CI host may or may not have Wi-Fi.
         // We assert it returns a typed result without panicking.
@@ -702,49 +819,127 @@ mod tests {
         }
     }
 
-    /// Parsing: a typical macOS networksetup output with a Wi-Fi block
+    /// TD-040: a lista inteira é lida, com o nome de cada porta; o que falta fica `None`, nunca desaparece.
     #[test]
-    #[cfg(target_os = "macos")]
-    fn parse_macos_wifi_interfaces_finds_wifi_block() {
-        let output = "\
-Hardware Port: Thunderbolt 1
-Device: en1
-Ethernet Address: aa:bb:cc:dd:ee:ff
-
-Hardware Port: Wi-Fi
-Device: en0
-Ethernet Address: 11:22:33:44:55:66
-
-Hardware Port: Bluetooth PAN
-Device: en3
-Ethernet Address: 77:88:99:aa:bb:cc
-";
-        let ifaces = parse_macos_wifi_interfaces(output);
-        assert_eq!(ifaces, vec!["en0"], "must extract only the Wi-Fi device");
+    fn portas_macos_le_todas_as_portas_e_nao_perde_nenhuma() {
+        let p = |n: &str, d: Option<&str>| (n.to_string(), d.map(str::to_string));
+        for (texto, esperado) in [
+            ("Hardware Port: Thunderbolt 1\nDevice: en1\nEthernet Address: aa\n\nHardware Port: Wi-Fi\nDevice: en0\n",
+                vec![p("Thunderbolt 1", Some("en1")), p("Wi-Fi", Some("en0"))]),
+            ("Hardware Port: AirPort\nDevice: en0\n", vec![p("AirPort", Some("en0"))]),
+            ("Hardware Port: Wi-Fi\nHardware Port: Ethernet\nDevice: en1\n", vec![p("Wi-Fi", None), p("Ethernet", Some("en1"))]),
+            ("Hardware Port: Wi-Fi\nDevice:\n", vec![p("Wi-Fi", None)]),
+            // um Device sem porta, ou a mais, nunca desaparece: fica à parte, sem nome
+            ("Device: en0\n", vec![p(SEM_PORTA, Some("en0"))]),
+            ("Hardware Port: Ethernet\nDevice: en1\n\nHardware Prt: Wi-Fi\nDevice: en0\n",
+                vec![p("Ethernet", Some("en1")), p(SEM_PORTA, Some("en0"))]),
+            // a secção das VLAN não é uma lista de portas
+            ("Hardware Port: Ethernet\nDevice: en1\n\nVLAN Configurations\n===\nParent Device: en1\nDevice (\"Hardware\" Port): vlan0\n",
+                vec![p("Ethernet", Some("en1"))]),
+            ("", vec![]),
+        ] {
+            assert_eq!(portas_macos(texto), esperado, "{texto:?}");
+        }
     }
 
+    /// TD-040 (achado 1 da revisão de 2026-12-29): o que a sonda não reconhece nunca vira «sem WiFi». Os `type:` são os que o
+    /// `ifconfig -v` escreveu neste Mac (macOS 14.8.9): en0 «Wi-Fi», en1 «IP over Thunderbolt», en3 «Ethernet», bridge0 nenhum.
     #[test]
-    #[cfg(target_os = "macos")]
-    fn parse_macos_wifi_interfaces_handles_airport_name() {
-        let output = "\
-Hardware Port: AirPort
-Device: en0
-Ethernet Address: 11:22:33:44:55:66
-";
-        let ifaces = parse_macos_wifi_interfaces(output);
-        assert_eq!(ifaces, vec!["en0"], "must also recognise 'AirPort' port name");
+    fn td040_sonda_macos_o_desconhecido_nunca_vira_sem_wifi() {
+        const A: &str = "\tstatus: active\n";
+        const I: &str = "\tstatus: inactive\n";
+        let lista = |nome: &str| format!("Hardware Port: {nome}\nDevice: en5\n");
+        let ifc = |estado: &str, tipo: &str| if tipo.is_empty() { estado.to_string() } else { format!("{estado}\ttype: {tipo}\n") };
+        // (nome da porta, status, type, classe) — escrito à mão
+        let casos = [
+            // rádio pelo tipo, qualquer que seja o nome
+            ("802.11ac NIC", A, "Wi-Fi", "wifi_ativo"), ("Nome Desconhecido", A, "Wi-Fi", "wifi_ativo"),
+            ("Nome Desconhecido", I, "Wi-Fi", "ok"), ("Nome Desconhecido", "", "Wi-Fi", "sonda_falhada"),
+            // rádio pelo nome, qualquer que seja o tipo
+            ("Wi-Fi", A, "", "wifi_ativo"), ("AirPort", A, "Ethernet", "wifi_ativo"), ("wi-fi", I, "", "ok"),
+            // cabo: tipo reconhecido e nome sem indício, com qualquer marca — um show por cabo não fica bloqueado
+            ("USB 10/100/1000 LAN", A, "Ethernet", "ok"), ("Nome Desconhecido", A, "Ethernet", "ok"),
+            ("Thunderbolt 1", A, "IP over Thunderbolt", "ok"), ("Ethernet", "", "Ethernet", "ok"),
+            // nome suspeito com tipo de cabo: em dúvida, nunca «provado WiFi»
+            ("802.11ac NIC", A, "Ethernet", "sonda_falhada"), ("USB Wi-Fi Adapter", A, "Ethernet", "sonda_falhada"),
+            ("Wi-Fi 2", A, "Ethernet", "sonda_falhada"), ("WLAN", A, "Ethernet", "sonda_falhada"),
+            ("Wireless USB", A, "Ethernet", "sonda_falhada"), ("AirPort 2", A, "Ethernet", "sonda_falhada"),
+            ("USB WiFi", A, "Ethernet", "sonda_falhada"), ("WLAN", I, "Ethernet", "ok"),
+            // sem tipo, ou tipo novo: só inativa passa (a bridge0 deste Mac)
+            ("Nome Desconhecido", A, "", "sonda_falhada"), ("Thunderbolt Bridge", I, "", "ok"),
+            ("Thunderbolt Bridge", A, "", "sonda_falhada"), ("Ethernet", A, "Tipo Novo", "sonda_falhada"),
+        ];
+        for (nome, estado, tipo, esperado) in casos {
+            let r = probe_macos_com(|| Ok(lista(nome)), |i| { assert_eq!(i, "en5"); Some((true, ifc(estado, tipo))) });
+            assert_eq!(classe(&r), esperado, "{nome} · {estado:?} · {tipo:?} → {r:?}");
+        }
+        // o ifconfig que falha não prova cabo, mesmo que o stdout o diga
+        for saida in [None, Some((false, ifc(A, "Ethernet"))), Some((true, String::new()))] {
+            let r = probe_macos_com(|| Ok(lista("Ethernet")), |_| saida.clone());
+            assert_eq!(classe(&r), "sonda_falhada", "{saida:?} → {r:?}");
+        }
+        // listas que não dizem nada: a falha é do networksetup, e não há nada para consultar
+        for texto in ["", "\n\n", "lixo irreconhecivel\n"] {
+            let r = probe_macos_com(|| Ok(texto.to_string()), |i| panic!("{texto:?}: não há porta {i}"));
+            assert_eq!(r, Err(NetworkPolicyError::ProbeFailed {
+                probe: "networksetup -listallhardwareports", error: "nenhuma porta reconhecida na lista".into() }), "{texto:?}");
+        }
+        // uma porta sem Device é dúvida, com qualquer nome; ao lado de um WiFi ativo, vence o ativo
+        for nome in ["Wi-Fi", "Ethernet"] {
+            for texto in [format!("Hardware Port: {nome}\n"), format!("Hardware Port: {nome}\nDevice:\n")] {
+                let r = probe_macos_com(|| Ok(texto.clone()), |i| panic!("sem Device não se consulta {i}"));
+                assert_eq!(r, Err(NetworkPolicyError::ProbeFailed {
+                    probe: "ifconfig", error: format!("estado WiFi indeterminado: «{nome}»=porta sem Device") }));
+            }
+        }
+        let r = probe_macos_com(|| Ok(format!("Hardware Port: Ethernet\n\n{}", lista("Qualquer"))), |_| Some((true, ifc(A, "Wi-Fi"))));
+        assert_eq!(r, Err(NetworkPolicyError::WifiActive { interfaces: vec!["en5".into()] }));
     }
 
+    /// TD-040 (achado 2 da revisão independente do ad5ba9d): uma resposta que se contradiz, ou um `Device` que não pertence a
+    /// nenhuma porta, não é «sem WiFi» — em qualquer ordem. Um WiFi PROVADO ativo continua a vencer.
     #[test]
-    #[cfg(target_os = "macos")]
-    fn parse_macos_wifi_interfaces_empty_when_no_wifi_hardware() {
-        let output = "\
-Hardware Port: Thunderbolt 1
-Device: en1
-Ethernet Address: aa:bb:cc:dd:ee:ff
-";
-        let ifaces = parse_macos_wifi_interfaces(output);
-        assert!(ifaces.is_empty(), "no Wi-Fi hardware → empty list");
+    fn td040_sonda_macos_o_contraditorio_nunca_vira_sem_wifi() {
+        // (nome da porta, stdout do ifconfig, classe) — escrito à mão
+        let casos = [
+            // status contraditório
+            ("Wi-Fi", "status: inactive\nstatus: active\n", "sonda_falhada"),
+            ("Wi-Fi", "status: active\nstatus: inactive\n", "sonda_falhada"),
+            ("Wi-Fi", "status: inactive\nstatus: novo\n", "sonda_falhada"),
+            ("Wi-Fi", "status: novo\nstatus: inactive\n", "sonda_falhada"),
+            ("Qualquer", "type: Wi-Fi\nstatus: inactive\nstatus: active\n", "sonda_falhada"),
+            // type contraditório: nem prova cabo, nem deixa passar por estar inativa
+            ("Qualquer", "status: active\ntype: Ethernet\ntype: Wi-Fi\n", "sonda_falhada"),
+            ("Qualquer", "status: active\ntype: Wi-Fi\ntype: Ethernet\n", "sonda_falhada"),
+            ("Qualquer", "status: active\ntype: Ethernet\ntype: IP over Thunderbolt\n", "sonda_falhada"),
+            ("Qualquer", "status: inactive\ntype: Ethernet\ntype: Wi-Fi\n", "sonda_falhada"),
+            ("Wi-Fi", "status: inactive\ntype: Ethernet\ntype: Wi-Fi\n", "sonda_falhada"),
+            // o nome já prova que é WiFi: a contradição do tipo não lhe tira o «ativo»
+            ("Wi-Fi", "status: active\ntype: Ethernet\ntype: Wi-Fi\n", "wifi_ativo"),
+            // a mesma linha repetida não é contradição
+            ("Wi-Fi", "status: inactive\nstatus: inactive\ntype: Wi-Fi\ntype: Wi-Fi\n", "ok"),
+            ("Qualquer", "status: active\ntype: Ethernet\ntype: Ethernet\n", "ok"),
+        ];
+        for (nome, saida, esperado) in casos {
+            let r = probe_macos_com(|| Ok(format!("Hardware Port: {nome}\nDevice: en5\n")), |_| Some((true, saida.to_string())));
+            assert_eq!(classe(&r), esperado, "{nome} · {saida:?} → {r:?}");
+        }
+        // um Device sem porta, sozinho ou ao lado de um bloco válido (en1, cabo): só passa a «ativo» se for WiFi provado
+        let bloco = "Hardware Port: Ethernet\nDevice: en1\n";
+        for lista in ["Device: en0\n".to_string(), format!("Device: en0\n{bloco}"), format!("{bloco}\nHardware Prt: Wi-Fi\nDevice: en0\n"),
+            format!("{bloco}Device: en0\n")] {
+            for (saida, esperado) in [
+                ("status: active\ntype: Wi-Fi\n", "wifi_ativo"), ("status: inactive\ntype: Wi-Fi\n", "sonda_falhada"),
+                ("status: active\ntype: Ethernet\n", "sonda_falhada"), ("status: inactive\n", "sonda_falhada"), ("", "sonda_falhada"),
+            ] {
+                let r = probe_macos_com(|| Ok(lista.clone()), |i| Some((true, match i {
+                    "en0" => saida.to_string(),
+                    "en1" => "status: active\ntype: Ethernet\n".to_string(),
+                    _ => panic!("{i}"),
+                })));
+                assert_eq!(classe(&r), esperado, "{lista:?} · {saida:?} → {r:?}");
+            }
+        }
     }
 
     // ── Linux probe (unit test without real /sys) ─────────────────────────────
@@ -754,7 +949,7 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
     #[test]
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     fn wifi_block_guard_probe_unavailable_on_unsupported_platform() {
-        let g = WifiBlockGuard;
+        let g = WifiBlockGuard::real();
         let result = g.check();
         assert!(
             matches!(result, Err(NetworkPolicyError::ProbeUnavailable { .. })),
@@ -1098,15 +1293,21 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         let f = producao();
         let cfg_mac = Some("target_os = \"macos\"");
         let cfg_linux = Some("target_os = \"linux\"");
-        let cfg_teste_mac = Some("any (test , target_os = \"macos\")");
         let cfg_teste_linux = Some("any (test , target_os = \"linux\")");
         for (nome, cfg) in [("probe_wifi", None), ("probe_macos", cfg_mac), ("probe_linux", cfg_linux),
-            ("networksetup_real", cfg_mac), ("ifconfig_real", cfg_mac), ("probe_macos_com", cfg_teste_mac),
-            ("probe_sysfs", cfg_teste_linux), ("mapear_entradas", cfg_teste_linux), ("ler_dir_entry", cfg_teste_linux),
-            ("ler_entrada", cfg_teste_linux), ("RAIZ_SYSFS", cfg_teste_linux)] {
+            ("networksetup_real", cfg_mac), ("ifconfig_real", cfg_mac),
+            // TD-040 (Q8): as regras puras compilam em todos os SO — são a sonda injetável (`com_sysfs`, `com_comandos`)
+            ("probe_macos_com", None), ("probe_sysfs", None), ("mapear_entradas", None), ("ler_dir_entry", None),
+            ("ler_entrada", None), ("RAIZ_SYSFS", cfg_teste_linux)] {
             assert!(VIGIADOS.contains(&nome));
             unico(&f, nome, cfg);
         }
+    }
+
+    /// O `ifconfig` de uma lista em que só a `en0` interessa ao caso: as outras portas são cabo inativo (TD-040: a regra
+    /// consulta todas).
+    fn so_en0(en0: impl Fn(&str) -> Option<(bool, String)>) -> impl Fn(&str) -> Option<(bool, String)> {
+        move |i| if i == "en0" { en0(i) } else { Some((true, "\tstatus: inactive\n\ttype: Ethernet\n".into())) }
     }
 
     const PORTAS: &str = "Hardware Port: Wi-Fi\nDevice: en0\nEthernet Address: aa\n\nHardware Port: Ethernet\nDevice: en1\n";
@@ -1118,7 +1319,7 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
             || Ok(PORTAS.to_string()),
             |i| {
                 consultadas.borrow_mut().push(i.to_string());
-                None
+                so_en0(|_| None)(i)
             },
         );
         let esperado = NetworkPolicyError::ProbeFailed {
@@ -1131,11 +1332,11 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
             "[LUMYX CRITICAL] WiFi probe `ifconfig` failed (estado WiFi indeterminado: en0=ifconfig nao correu). \
              The WiFi-forbidden rule could not be verified on a supported platform."
         );
-        assert_eq!(*consultadas.borrow(), vec!["en0".to_string()], "só a porta Wi-Fi é consultada");
+        assert_eq!(*consultadas.borrow(), vec!["en0".to_string(), "en1".to_string()], "cada porta da lista é consultada (TD-040)");
         // controlos: ativa → WifiActive; inactive → Ok; networksetup falhado → o seu ProbeFailed
-        assert_eq!(probe_macos_com(|| Ok(PORTAS.into()), |_| Some((true, "\tstatus: active\n".into()))),
+        assert_eq!(probe_macos_com(|| Ok(PORTAS.into()), so_en0(|_| Some((true, "\tstatus: active\n".into())))),
             Err(NetworkPolicyError::WifiActive { interfaces: vec!["en0".into()] }));
-        assert_eq!(probe_macos_com(|| Ok(PORTAS.into()), |_| Some((true, "\tstatus: inactive\n".into()))), Ok(()));
+        assert_eq!(probe_macos_com(|| Ok(PORTAS.into()), so_en0(|_| Some((true, "\tstatus: inactive\n".into())))), Ok(()));
         let ns = NetworkPolicyError::ProbeFailed { probe: "networksetup -listallhardwareports", error: "exit status 1".into() };
         assert_eq!(probe_macos_com(|| Err(ns.clone()), |_| panic!("não há portas para consultar")), Err(ns));
     }
@@ -1146,7 +1347,7 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
             (Some((false, "\tstatus: inactive\n")), "estado WiFi indeterminado: en0=ifconfig com exit != 0"),
             (Some((true, "\tether aa\n")), "estado WiFi indeterminado: en0=sem linha status: reconhecida"),
         ] {
-            let r = probe_macos_com(|| Ok(PORTAS.into()), |_| saida.map(|(ok, t)| (ok, t.to_string())));
+            let r = probe_macos_com(|| Ok(PORTAS.into()), so_en0(|_| saida.map(|(ok, t)| (ok, t.to_string()))));
             let esperado = NetworkPolicyError::ProbeFailed { probe: "ifconfig", error: erro.into() };
             assert_eq!(r, Err(esperado.clone()), "{saida:?}: indeterminado nunca é desligado");
             assert_eq!(
@@ -1368,7 +1569,7 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         }
     }
 
-    /// A API pública do led-hal neste ficheiro continua a ser exatamente a de 8b99cef (4 itens) — pelo AST: qualquer
+    /// A API pública do led-hal neste ficheiro: a de 8b99cef (4 itens) + os 4 construtores da fonte (TD-040) — pelo AST: qualquer
     /// `pub` (incluindo `pub(crate)` e `pub` dentro de `impl`) fora de `#[cfg(test)]` conta.
     #[test]
     fn r85c_api_publica_inalterada() {
@@ -1401,7 +1602,11 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         let mut v = V(vec![]);
         v.visit_file(&producao());
         v.0.sort();
-        assert_eq!(v.0, ["NetworkGuard", "NetworkPolicyError", "PermissiveGuard", "WifiBlockGuard"]);
+        // TD-040 (Q8, P1): + os construtores da fonte da guarda; a prova vive em `saida_autorizada.rs`.
+        // TD-040 adenda 4 (P-a): + `sonda_real`, `pub(crate)` — o predicado interno da proveniência da prova (só o crate o
+        // vê; o `saida_autorizada.rs` é módulo irmão e precisa dele).
+        assert_eq!(v.0, ["NetworkGuard", "NetworkPolicyError", "PermissiveGuard", "WifiBlockGuard", "impl fn com_comandos",
+            "impl fn com_sysfs", "impl fn nao_suportada", "impl fn real", "impl fn sonda_real"]);
     }
 
     // ── R8.5c, correção por classe: os ADAPTADORES do macOS, com saídas REAIS capturadas (A1/A2/A4/A5) ───────────
@@ -1441,8 +1646,9 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
     #[test]
     fn r85c_a_networksetup_real_capturado() {
         assert_eq!(portas_da_corrida(corrida(0, NS_COM_WIFI, "")), Ok(NS_COM_WIFI.to_string()));
-        assert_eq!(parse_macos_wifi_interfaces(NS_COM_WIFI), vec!["en0".to_string()], "a porta Wi-Fi real é en0");
-        assert_eq!(parse_macos_wifi_interfaces(NS_SEM_WIFI), Vec::<String>::new());
+        let lidas = |t: &str| portas_macos(t).into_iter().map(|(n, d)| format!("{n}={}", d.unwrap_or_default())).collect::<Vec<_>>();
+        assert_eq!(lidas(NS_COM_WIFI), ["Thunderbolt Bridge=bridge0", "Wi-Fi=en0", "Thunderbolt 1=en1", "Thunderbolt 2=en2"]);
+        assert_eq!(lidas(NS_SEM_WIFI), ["Thunderbolt Bridge=bridge0", "Thunderbolt 1=en1", "Thunderbolt 2=en2"]);
         // exit != 0 é ProbeFailed com o exit real (nunca a lista vazia = «sem WiFi»); a mensagem leva o Display do
         // próprio ExitStatus («exit status: 1» em unix, «exit code: 1» no Windows)
         let exit_1 = format!("exit status {}", estado_de_saida(1));
@@ -1465,24 +1671,24 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         assert_eq!(ifconfig_da_corrida(Err(std::io::Error::other("sem ifconfig"))), None);
         // a regra inteira sobre as capturas reais (porta Wi-Fi = en0)
         let ativa = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")),
-            |i| { assert_eq!(i, "en0"); ifconfig_da_corrida(corrida(0, IFC_EN0_ATIVA, "")) });
+            so_en0(|_| ifconfig_da_corrida(corrida(0, IFC_EN0_ATIVA, ""))));
         assert_eq!(ativa, Err(NetworkPolicyError::WifiActive { interfaces: vec!["en0".into()] }));
         // WiFi desligado no en0 real: as flags dizem UP,RUNNING, mas quem decide é o `status: inactive` (adenda 1)
         assert!(IFC_EN0_WIFI_OFF.contains("RUNNING") && IFC_EN0_WIFI_OFF.contains("status: inactive"), "pré-condição da captura");
         assert_eq!(ifconfig_da_corrida(corrida(0, IFC_EN0_WIFI_OFF, "")), Some((true, IFC_EN0_WIFI_OFF.to_string())));
         let wifi_off = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")),
-            |i| { assert_eq!(i, "en0"); ifconfig_da_corrida(corrida(0, IFC_EN0_WIFI_OFF, "")) });
+            so_en0(|_| ifconfig_da_corrida(corrida(0, IFC_EN0_WIFI_OFF, ""))));
         assert_eq!(wifi_off, Ok(()), "en0 com o WiFi desligado (status: inactive) é Desligada, apesar de UP,RUNNING");
         // caso à parte: o formato de OUTRA interface inativa (en1, Thunderbolt — não é WiFi) também lê `status: inactive`
         let outra_inativa = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")),
-            |_| ifconfig_da_corrida(corrida(0, IFC_INATIVA, "")));
+            so_en0(|_| ifconfig_da_corrida(corrida(0, IFC_INATIVA, ""))));
         assert_eq!(outra_inativa, Ok(()));
         let inexistente = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")),
-            |_| ifconfig_da_corrida(corrida(1, "", IFC_EN99_STDERR)));
+            so_en0(|_| ifconfig_da_corrida(corrida(1, "", IFC_EN99_STDERR))));
         assert_eq!(inexistente, Err(NetworkPolicyError::ProbeFailed {
             probe: "ifconfig", error: "estado WiFi indeterminado: en0=ifconfig com exit != 0".into() }));
         let sem_wifi = probe_macos_com(|| portas_da_corrida(corrida(0, NS_SEM_WIFI, "")),
-            |i| panic!("sem porta Wi-Fi não se consulta {i}"));
+            so_en0(|i| panic!("a lista não tem a porta {i}")));
         assert_eq!(sem_wifi, Ok(()));
     }
 
@@ -1515,7 +1721,7 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
             assert_eq!(ifconfig_da_corrida(morto(out)), Some((false, out.to_string())), "stdout {out:?}");
         }
         // … e a regra inteira: um ifconfig morto que diga «status: inactive» é INDETERMINADO, nunca Desligada (Ok)
-        let r = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")), |_| ifconfig_da_corrida(morto(IFC_INATIVA)));
+        let r = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")), so_en0(|_| ifconfig_da_corrida(morto(IFC_INATIVA))));
         assert_eq!(r, Err(NetworkPolicyError::ProbeFailed {
             probe: "ifconfig", error: "estado WiFi indeterminado: en0=ifconfig com exit != 0".into() }));
     }
@@ -1560,7 +1766,7 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
             assert!(matches!(r, Err(NetworkPolicyError::ProbeFailed { probe: "networksetup -listallhardwareports", .. })), "{st}: {r:?}");
             for out in ["", IFC_EN0_ATIVA, IFC_EN0_WIFI_OFF, IFC_INATIVA] {
                 assert_eq!(ifconfig_da_corrida(saida(out)), Some((false, out.to_string())), "{st} com stdout {out:?}");
-                let r = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")), |_| ifconfig_da_corrida(saida(out)));
+                let r = probe_macos_com(|| portas_da_corrida(corrida(0, NS_COM_WIFI, "")), so_en0(|_| ifconfig_da_corrida(saida(out))));
                 assert_eq!(r, Err(NetworkPolicyError::ProbeFailed {
                     probe: "ifconfig", error: "estado WiFi indeterminado: en0=ifconfig com exit != 0".into() }), "{st} com stdout {out:?}");
             }
@@ -1578,7 +1784,7 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         item_exato("ifconfig_real", Some("target_os = \"macos\""), r#"
             #[cfg(target_os = "macos")]
             fn ifconfig_real(iface: &str) -> Option<(bool, String)> {
-                ifconfig_da_corrida(std::process::Command::new("/sbin/ifconfig").arg(iface).output())
+                ifconfig_da_corrida(std::process::Command::new("/sbin/ifconfig").args(["-v", iface]).output())
             }"#);
     }
 
@@ -1610,29 +1816,34 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         assert!(!inexistente.status.success());
         assert_eq!(ifconfig_real("lumyxnao0").map(|(ok, _)| ok), Some(false), "o exit != 0 real chega ao veredito");
         // o veredito real: oráculo independente sobre as mesmas corridas
-        let mut wifi = Vec::new();
+        let mut portas = Vec::new();
         let mut linhas = ns_txt.lines().map(str::trim);
         while let Some(l) = linhas.next() {
-            if l == "Hardware Port: Wi-Fi" || l == "Hardware Port: AirPort" {
-                if let Some(d) = linhas.next().and_then(|d| d.strip_prefix("Device: ")) { wifi.push(d.to_string()); }
+            if let Some(nome) = l.strip_prefix("Hardware Port: ") {
+                if let Some(d) = linhas.next().and_then(|d| d.strip_prefix("Device: ")) { portas.push((nome.to_string(), d.to_string())); }
             }
         }
-        let (mut ativas, mut duvida) = (Vec::new(), false);
-        for w in &wifi {
-            let o = Command::new("/sbin/ifconfig").arg(w).output().expect("ifconfig");
-            match (o.status.success(), status(&String::from_utf8_lossy(&o.stdout)).as_slice()) {
-                (true, [s]) if s == "status: active" => ativas.push(w.clone()),
+        let (mut ativas, mut duvida) = (Vec::new(), portas.is_empty());
+        for (nome, w) in &portas {
+            let o = Command::new("/sbin/ifconfig").args(["-v", w]).output().expect("ifconfig");
+            let txt = String::from_utf8_lossy(&o.stdout).to_string();
+            let tem = |linha: &str| txt.lines().any(|l| l.trim() == linha);
+            let radio = nome == "Wi-Fi" || nome == "AirPort" || tem("type: Wi-Fi");
+            let suspeito = ["wi-fi", "wifi", "airport", "wlan", "wireless", "802.11"].iter().any(|i| nome.to_lowercase().contains(i));
+            if o.status.success() && !radio && !suspeito && (tem("type: Ethernet") || tem("type: IP over Thunderbolt")) { continue; }
+            match (o.status.success(), status(&txt).as_slice()) {
+                (true, [s]) if s == "status: active" && radio => ativas.push(w.clone()),
                 (true, [s]) if s == "status: inactive" => {}
                 _ => duvida = true,
             }
         }
-        eprintln!("ORACULO wifi={wifi:?} ativas={ativas:?} duvida={duvida}");
+        eprintln!("ORACULO portas={portas:?} ativas={ativas:?} duvida={duvida}");
         let real = probe_macos();
         match (&real, ativas.is_empty(), duvida) {
             (Err(NetworkPolicyError::WifiActive { interfaces }), false, _) => assert_eq!(interfaces, &ativas),
             (Err(NetworkPolicyError::ProbeFailed { .. }), true, true) => {}
             (Ok(()), true, false) => {}
-            _ => panic!("probe_macos() real = {real:?}, oráculo: wifi={wifi:?} ativas={ativas:?} dúvida={duvida}"),
+            _ => panic!("probe_macos() real = {real:?}, oráculo: portas={portas:?} ativas={ativas:?} dúvida={duvida}"),
         }
     }
 
@@ -1650,8 +1861,7 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
         assert_eq!(mapeadas[3].as_ref().map_err(|e| e.to_string()).err().as_deref(), Some("EIO2"));
         // e o probe_sysfs de produção é EXATAMENTE este (AST, o item inteiro): o read_dir real vai direto ao mapeamento,
         // sem nenhum `let` que o filtre antes (V-B1d/V-B2d do verifier R8.5c)
-        item_exato("probe_sysfs", Some("any (test , target_os = \"linux\")"), r#"
-            #[cfg(any(test, target_os = "linux"))]
+        item_exato("probe_sysfs", None, r#"
             fn probe_sysfs(raiz: &std::path::Path) -> Result<(), NetworkPolicyError> {
                 const SONDA: &str = "sysfs /sys/class/net";
 
@@ -1664,13 +1874,11 @@ Ethernet Address: aa:bb:cc:dd:ee:ff
                 })?;
                 classificar_entradas(SONDA, mapear_entradas(entradas, ler_dir_entry))
             }"#);
-        item_exato("ler_dir_entry", Some("any (test , target_os = \"linux\")"), r#"
-            #[cfg(any(test, target_os = "linux"))]
+        item_exato("ler_dir_entry", None, r#"
             fn ler_dir_entry(e: std::fs::DirEntry) -> EntradaSysfs {
                 ler_entrada(&e.path(), e.file_name().to_string_lossy().to_string())
             }"#);
-        item_exato("mapear_entradas", Some("any (test , target_os = \"linux\")"), r#"
-            #[cfg(any(test, target_os = "linux"))]
+        item_exato("mapear_entradas", None, r#"
             fn mapear_entradas<E>(
                 entradas: impl Iterator<Item = std::io::Result<E>>,
                 ler: impl Fn(E) -> EntradaSysfs,

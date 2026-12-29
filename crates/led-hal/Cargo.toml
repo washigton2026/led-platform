@@ -13,3 +13,5 @@ led-core = { path = "../led-core" }
 # contados à parte, uma ocorrência por nome vigiado. Só testes; já estavam no Cargo.lock (transitivos).
 syn = { version = "2", features = ["full", "visit", "extra-traits"] }
 quote = "1"
+# TD-040 adenda 6: contagem ao nível dos tokens (inclui o corpo de macro_rules!). Já no Cargo.lock (transitivo).
+proc-macro2 = "1"

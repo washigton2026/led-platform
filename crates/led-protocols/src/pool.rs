@@ -10,6 +10,9 @@
 //! `sender` (one pre-allocated buffer per task, never pooled). Use this pool when the universe
 //! set is dynamic or you need temporary scratch space.
 
+// TD-040 (accept v4): sem ponto autorizado neste módulo — nenhum socket.
+#![cfg_attr(not(test), forbid(clippy::disallowed_types, clippy::disallowed_methods))]
+
 use std::sync::Mutex;
 
 use crate::packet::PACKET_LEN;

@@ -14,6 +14,7 @@
 //! `Provenance::to_json`); the workspace has no `serde` dependency and this crate stays
 //! std-only. Field names are stable — the UI depends on them.
 
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -5,6 +5,8 @@
 //! que fica provado é o **formato e a lógica de presença**; o que não fica provado é que um
 //! WLED real responde — isso é a etapa 3 do runbook e precisa do ESP32-POE.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use led_protocols::{build_art_poll, build_art_poll_reply, parse_art_poll_reply, presence};
 use std::net::{Ipv4Addr, UdpSocket};
 use std::time::Duration;

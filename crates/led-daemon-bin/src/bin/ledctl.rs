@@ -3,6 +3,10 @@
 //! Fala o protocolo v1 sobre UDS. Faz o `hello` sozinho, envia um comando, imprime a
 //! resposta crua e sai com um código que um script consegue usar.
 
+// TD-040 (accept v4): sem ponto autorizado neste binário — nenhum socket.
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
+#![forbid(clippy::disallowed_types, clippy::disallowed_methods)]
+
 #[cfg(unix)]
 use led_daemon_bin::json::parse;
 #[cfg(unix)]

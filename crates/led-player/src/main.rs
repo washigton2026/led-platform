@@ -15,6 +15,7 @@
 //! every pass and aborts on the first integrity or delivery failure — run it
 //! for 72h against real hardware to close the burn-in gate.
 
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::process::ExitCode;
 

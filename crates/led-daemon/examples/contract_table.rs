@@ -15,6 +15,7 @@
 //! afirma veredito nenhum. O gate que trava as transições é
 //! `tests/transition_matrix.rs`; este programa só torna o contrato legível.
 
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
 use led_daemon::*;
 
 const DURATION_MS: u64 = 10_000;

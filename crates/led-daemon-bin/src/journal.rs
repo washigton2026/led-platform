@@ -12,6 +12,9 @@
 //! JSON é escrito à mão — convenção do workspace (`ReadModel::to_json`,
 //! `MetricsEmitter::snapshot_json`), sem `serde`.
 
+// TD-040 (accept v4): sem ponto autorizado neste módulo — nenhum socket.
+#![cfg_attr(not(test), forbid(clippy::disallowed_types, clippy::disallowed_methods))]
+
 use led_daemon::{Event, PositionCause, State};
 use std::io::Write;
 

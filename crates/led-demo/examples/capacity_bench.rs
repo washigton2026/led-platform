@@ -13,6 +13,7 @@
 //! practical ceiling ~2,500 px/controller). This bench shows the PLATFORM's
 //! headroom; the wire budget then decides controllers-per-rig, not software.
 
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
 use std::time::Instant;
 
 use led_core::{CompiledLayout, DeviceSpec, LogicalFrame, PixelColor, ProtocolOutput, RgbOrder};

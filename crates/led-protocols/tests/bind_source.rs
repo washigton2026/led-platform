@@ -20,6 +20,8 @@
 //! no teste `#[ignore]` do fim, que se corre na bancada dual-homed com a morada em variável de
 //! ambiente. Fica declarado em vez de arredondado.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 

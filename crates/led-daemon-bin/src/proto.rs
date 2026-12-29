@@ -10,6 +10,9 @@
 //! testável sem rede — e é o que permite que os testes adversariais do parser corram em
 //! microssegundos em vez de dependerem de um servidor.
 
+// TD-040 (accept v4): sem ponto autorizado neste módulo — nenhum socket.
+#![cfg_attr(not(test), forbid(clippy::disallowed_types, clippy::disallowed_methods))]
+
 use crate::json::{escape, parse, Json};
 
 /// **Fonte única** das versões que este daemon fala (ADR-0031, decisão 2).

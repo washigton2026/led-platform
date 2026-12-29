@@ -5,6 +5,8 @@
 //! carregar, pré-voo, armar, tocar, ticar. Se alguém desligar a saída do laço, é este
 //! ficheiro que fica vermelho, e nenhum teste de unidade repararia.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use led_core::PixelColor;
 use led_daemon::{ShowId, ShowRuntime, State};
 use led_daemon_bin::{

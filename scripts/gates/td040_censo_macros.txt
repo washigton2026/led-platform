@@ -1,0 +1,78 @@
+# TD-040 adenda 6, revisão 9 (P-c9.2; V3-P9, V3-P11v, V3-R10v): tudo o que expande ou importa código sem o escrever.
+# Formato: âmbito<TAB>tipo<TAB>nome. Âmbito `*` = nome do compilador ou do std, aceite em todo o workspace; os restantes só
+# no crate indicado. Tipos: attr, derive, macro, macro_rules (nome#impressão do corpo), use (globs de fora do crate e
+# imports que trazem um destes nomes), extern crate, extern (bloco).
+# Gate: led-daemon-bin testes_td040_estrutura::macros_e_atributos_fixados. Uma linha nova é uma decisão de accept; uma
+# linha que já nada usa também reprova (retira-se).
+*	attr	allow
+*	attr	cfg
+*	attr	cfg_attr
+*	attr	cold
+*	attr	default
+*	attr	deny
+*	attr	deprecated
+*	attr	derive
+*	attr	doc
+*	attr	expect
+*	attr	forbid
+*	attr	ignore
+*	attr	inline
+*	attr	must_use
+*	attr	repr
+*	attr	test
+*	derive	Clone
+*	derive	Copy
+*	derive	Debug
+*	derive	Default
+*	derive	Eq
+*	derive	Hash
+*	derive	Ord
+*	derive	PartialEq
+*	derive	PartialOrd
+*	macro	assert
+*	macro	assert_eq
+*	macro	assert_ne
+*	macro	cfg
+*	macro	concat
+*	macro	debug_assert
+*	macro	debug_assert_eq
+*	macro	env
+*	macro	eprintln
+*	macro	format
+*	macro	include_str
+*	macro	matches
+*	macro	panic
+*	macro	print
+*	macro	println
+*	macro	thread_local
+*	macro	unreachable
+*	macro	vec
+*	macro	write
+*	macro	writeln
+crates/audio-core	attr	global_allocator
+crates/led-daemon	use	led_daemon::* as *
+crates/led-daemon-bin	attr	global_allocator
+crates/led-daemon-bin	macro	emit
+crates/led-daemon-bin	macro_rules	emit#f410443734c22e9d
+crates/led-daemon-bin	use	Sonda::* as *
+crates/led-daemon-bin	use	Veredito::* as *
+crates/led-hal	attr	global_allocator
+crates/led-hal	macro	syn::Token
+crates/led-hal	use	EstadoWifi::* as *
+crates/led-hal	use	led_core::* as *
+crates/led-hal	use	led_hal::* as *
+crates/led-pixel-engine	attr	global_allocator
+crates/led-pixel-engine	derive	Pod
+crates/led-pixel-engine	derive	Zeroable
+crates/led-pixel-engine	macro	prop_assert
+crates/led-pixel-engine	macro	prop_assert_eq
+crates/led-pixel-engine	macro	prop_oneof
+crates/led-pixel-engine	macro	syn::Token
+crates/led-pixel-engine	macro	syn::parse_quote
+crates/led-pixel-engine	use	bytemuck::Pod as Pod
+crates/led-pixel-engine	use	bytemuck::Zeroable as Zeroable
+crates/led-pixel-engine	use	led_pixel_engine::* as *
+crates/led-pixel-engine	use	proptest::prelude::* as *
+crates/led-protocols	attr	global_allocator
+crates/led-protocols	attr	tokio::test
+crates/led-sequencer	attr	global_allocator

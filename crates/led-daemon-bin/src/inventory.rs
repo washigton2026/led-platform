@@ -13,6 +13,9 @@
 //!
 //! Inventar um "DDP discovery" seria escrever um protocolo que nenhum controlador fala.
 
+// TD-040 (accept v4): sem ponto autorizado neste módulo — nenhum socket.
+#![cfg_attr(not(test), forbid(clippy::disallowed_types, clippy::disallowed_methods))]
+
 use crate::preflight::{DevicePresence, Presence};
 use std::net::IpAddr;
 

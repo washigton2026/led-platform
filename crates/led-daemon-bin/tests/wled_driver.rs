@@ -11,6 +11,8 @@
 //! profile declara — que é a parte que se pode saber sem hardware, e que era exatamente onde
 //! estava o defeito da ordem de canais encontrado nesta fatia.
 
+// TD-040: os testes usam sockets como recetores em loopback; não são saída de show.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use led_core::{ColorFormat, PixelColor, RgbOrder};
 use led_daemon_bin::{OutputConfig, OutputManager};
 use led_hardware_profile::{HardwareProfile, HardwareRegistry, Protocol, Transport};
@@ -46,7 +48,7 @@ fn socket() -> UdpSocket {
 
 /// Envia **um** frame e devolve todos os datagramas que chegaram.
 fn um_frame(cfg: OutputConfig, sock: &UdpSocket, pixels: Vec<PixelColor>) -> Vec<Vec<u8>> {
-    let om = OutputManager::open(cfg).expect("abrir saída");
+    let om = { let prova = led_hal::SaidaAutorizada::so_loopback(&cfg.enderecos()).expect("alvos em loopback"); OutputManager::open(cfg, &prova) }.expect("abrir saída");
     om.send(&led_core::LogicalFrame::new(pixels, 0)).expect("enviar");
     let mut out = Vec::new();
     let mut buf = [0u8; 4096];

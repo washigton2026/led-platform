@@ -7,6 +7,7 @@
 //! É a **única** forma legítima de o ficheiro mudar. O gate
 //! `tests/contract_gate.rs` reprova qualquer edição manual.
 
+#![forbid(unsafe_code)] // TD-040 adenda 6 rev. 3 (P-c3, requisito B): nenhum `unsafe` nesta raiz de produção
 fn main() -> std::io::Result<()> {
     let destino = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("contract")

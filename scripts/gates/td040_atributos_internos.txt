@@ -1,0 +1,29 @@
+# TD-040 adenda 6, revisão 3 (P-c3, requisito A) — atributos internos `#![…]` aceites nos `.rs` de src/ do led-hal e do
+# led-daemon-bin, por ficheiro e pela ordem do ficheiro, na forma canónica dos tokens (syn).
+# Gate: led-daemon-bin `testes_td040_estrutura::estrutura_atributos_e_modulos`. Um `#![…]` novo (p. ex. no topo do
+# saida_autorizada.rs, fora do selo e da sua impressão digital) é uma decisão de accept.
+# (Num ficheiro à parte porque o censo dos lints do output.rs lê o fonte do led-daemon-bin linha a linha.)
+crates/led-daemon-bin/src/bin/ledctl.rs	# ! [forbid (unsafe_code)]
+crates/led-daemon-bin/src/bin/ledctl.rs	# ! [forbid (clippy :: disallowed_types , clippy :: disallowed_methods)]
+crates/led-daemon-bin/src/bin/lumyx-hwcheck.rs	# ! [forbid (unsafe_code)]
+crates/led-daemon-bin/src/bin/lumyx-hwcheck.rs	# ! [deny (clippy :: disallowed_types , clippy :: disallowed_methods)]
+crates/led-daemon-bin/src/hwcheck.rs	# ! [cfg_attr (not (test) , forbid (clippy :: disallowed_types , clippy :: disallowed_methods))]
+crates/led-daemon-bin/src/inventory.rs	# ! [cfg_attr (not (test) , forbid (clippy :: disallowed_types , clippy :: disallowed_methods))]
+crates/led-daemon-bin/src/journal.rs	# ! [cfg_attr (not (test) , forbid (clippy :: disallowed_types , clippy :: disallowed_methods))]
+crates/led-daemon-bin/src/json.rs	# ! [cfg_attr (not (test) , forbid (clippy :: disallowed_types , clippy :: disallowed_methods))]
+crates/led-daemon-bin/src/lib.rs	# ! [forbid (unsafe_code)]
+crates/led-daemon-bin/src/lib.rs	# ! [deny (clippy :: disallowed_types , clippy :: disallowed_methods)]
+crates/led-daemon-bin/src/lib.rs	# ! [cfg_attr (test , allow (clippy :: disallowed_types , clippy :: disallowed_methods))]
+crates/led-daemon-bin/src/limits.rs	# ! [cfg_attr (not (test) , forbid (clippy :: disallowed_types , clippy :: disallowed_methods))]
+crates/led-daemon-bin/src/loader.rs	# ! [cfg_attr (not (test) , forbid (clippy :: disallowed_types , clippy :: disallowed_methods))]
+crates/led-daemon-bin/src/main.rs	# ! [forbid (unsafe_code)]
+crates/led-daemon-bin/src/main.rs	# ! [forbid (clippy :: disallowed_types , clippy :: disallowed_methods)]
+crates/led-daemon-bin/src/pacer.rs	# ! [cfg_attr (not (test) , forbid (clippy :: disallowed_types , clippy :: disallowed_methods))]
+crates/led-daemon-bin/src/proto.rs	# ! [cfg_attr (not (test) , forbid (clippy :: disallowed_types , clippy :: disallowed_methods))]
+crates/led-daemon-bin/src/run.rs	# ! [cfg_attr (not (test) , forbid (clippy :: disallowed_types , clippy :: disallowed_methods))]
+crates/led-daemon-bin/src/server.rs	# ! [cfg_attr (not (test) , forbid (clippy :: disallowed_types , clippy :: disallowed_methods))]
+crates/led-daemon-bin/src/server.rs	# ! [cfg (unix)]
+crates/led-daemon-bin/src/source.rs	# ! [cfg_attr (not (test) , forbid (clippy :: disallowed_types , clippy :: disallowed_methods))]
+crates/led-daemon-bin/src/stage.rs	# ! [cfg_attr (not (test) , forbid (clippy :: disallowed_types , clippy :: disallowed_methods))]
+crates/led-daemon-bin/src/testes_sonda_de_rede.rs	# ! [cfg (all (test , unix))]
+crates/led-hal/src/lib.rs	# ! [forbid (unsafe_code)]

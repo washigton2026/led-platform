@@ -2,7 +2,7 @@
 //!
 //! Os testes unitários de `network_guard.rs` correm com `cfg(test)`: uma variante `#[cfg(not(test))]` de um helper
 //! existiria só no binário de produção e nenhum deles a veria. Este ficheiro é um binário de integração, ou seja,
-//! compila o led-hal como uma dependência normal (sem `cfg(test)`) e compara `WifiBlockGuard.check()` com um ORÁCULO
+//! compila o led-hal como uma dependência normal (sem `cfg(test)`) e compara `WifiBlockGuard::real().check()` com um ORÁCULO
 //! INDEPENDENTE: os mesmos comandos/ficheiros do sistema, lidos com regras escritas aqui e sem nenhuma função do
 //! produto.
 //!
@@ -20,7 +20,7 @@ use led_hal::NetworkPolicyError;
 /// Só macOS/Linux: os únicos chamadores são os testes com oráculo dessas plataformas (accept v3 §6.2).
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn comparar(ativas: Vec<String>, duvida: bool) {
-    verificar(WifiBlockGuard.check(), &ativas, duvida);
+    verificar(WifiBlockGuard::real().check(), &ativas, duvida);
     let filho = std::process::Command::new(std::env::current_exe().expect("o binário deste teste"))
         .args(["--exact", "filho_com_ambiente_limpo_imprime_o_veredito", "--nocapture", "--test-threads=1"])
         .env_clear()
@@ -30,7 +30,7 @@ fn comparar(ativas: Vec<String>, duvida: bool) {
     let saida = String::from_utf8_lossy(&filho.stdout).to_string() + &String::from_utf8_lossy(&filho.stderr);
     assert!(filho.status.success(), "o filho falhou: {saida}");
     let linha = saida.lines().find_map(|l| l.split_once("VEREDITO_FILHO=").map(|(_, v)| v)).unwrap_or_else(|| panic!("sem veredito: {saida}"));
-    assert_eq!(linha, format!("{:?}", WifiBlockGuard.check()), "o veredito com o ambiente limpo é o mesmo");
+    assert_eq!(linha, format!("{:?}", WifiBlockGuard::real().check()), "o veredito com o ambiente limpo é o mesmo");
 }
 
 /// A marca que distingue a corrida-filho (o ambiente é limpo, por isso nada mais a pode definir).
@@ -41,7 +41,7 @@ const MARCA_DO_FILHO: &str = "LUMYX_R85C_FILHO_AMBIENTE_LIMPO";
 fn filho_com_ambiente_limpo_imprime_o_veredito() {
     if std::env::var_os(MARCA_DO_FILHO).is_some() {
         assert_eq!(std::env::vars_os().count(), 1, "o ambiente do filho tem só a marca");
-        println!("VEREDITO_FILHO={:?}", WifiBlockGuard.check());
+        println!("VEREDITO_FILHO={:?}", WifiBlockGuard::real().check());
     }
 }
 
@@ -58,7 +58,7 @@ fn verificar(real: Result<(), NetworkPolicyError>, ativas: &[String], duvida: bo
         }
         (Err(NetworkPolicyError::ProbeFailed { .. }), true, true) => {}
         (Ok(()), true, false) => {}
-        _ => panic!("WifiBlockGuard.check() real = {real:?}; oráculo: ativas={ativas:?} dúvida={duvida}"),
+        _ => panic!("WifiBlockGuard::real().check() real = {real:?}; oráculo: ativas={ativas:?} dúvida={duvida}"),
     }
 }
 
@@ -69,22 +69,29 @@ fn a_guarda_real_de_producao_concorda_com_o_oraculo_macos() {
     let ns = Command::new("/usr/sbin/networksetup").arg("-listallhardwareports").output().expect("networksetup");
     assert!(ns.status.success(), "networksetup tem de correr nesta máquina");
     let txt = String::from_utf8_lossy(&ns.stdout).to_string();
-    let mut wifi = Vec::new();
+    let mut portas = Vec::new();
     let mut linhas = txt.lines().map(str::trim);
     while let Some(l) = linhas.next() {
-        if l == "Hardware Port: Wi-Fi" || l == "Hardware Port: AirPort" {
+        if let Some(nome) = l.strip_prefix("Hardware Port: ") {
             if let Some(d) = linhas.next().and_then(|d| d.strip_prefix("Device: ")) {
-                wifi.push(d.to_string());
+                portas.push((nome.to_lowercase(), d.to_string()));
             }
         }
     }
-    let (mut ativas, mut duvida) = (Vec::new(), false);
-    for w in &wifi {
-        let o = Command::new("/sbin/ifconfig").arg(w).output().expect("ifconfig");
-        let estado: Vec<String> = String::from_utf8_lossy(&o.stdout).lines().map(str::trim)
-            .filter(|l| l.starts_with("status:")).map(String::from).collect();
-        match (o.status.success(), estado.as_slice()) {
-            (true, [s]) if s == "status: active" => ativas.push(w.clone()),
+    // TD-040: cada porta da lista conta. Só um `type:` de cabo, sob um nome sem indício de rádio, a tira da regra.
+    let (mut ativas, mut duvida) = (Vec::new(), portas.is_empty());
+    for (nome, w) in &portas {
+        let o = Command::new("/sbin/ifconfig").args(["-v", w]).output().expect("ifconfig");
+        let txt = String::from_utf8_lossy(&o.stdout).to_string();
+        let campo = |c: &str| txt.lines().map(str::trim).filter(|l| l.starts_with(c)).map(String::from).collect::<Vec<_>>();
+        let tipo = campo("type:").first().cloned().unwrap_or_default();
+        let radio = nome == "wi-fi" || nome == "airport" || tipo == "type: Wi-Fi";
+        let suspeito = ["wi-fi", "wifi", "airport", "wlan", "wireless", "802.11"].iter().any(|i| nome.contains(i));
+        if o.status.success() && !radio && !suspeito && (tipo == "type: Ethernet" || tipo == "type: IP over Thunderbolt") {
+            continue;
+        }
+        match (o.status.success(), campo("status:").as_slice()) {
+            (true, [s]) if s == "status: active" && radio => ativas.push(w.clone()),
             (true, [s]) if s == "status: inactive" => {}
             _ => duvida = true,
         }

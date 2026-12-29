@@ -11,6 +11,9 @@
 //! `health(last_sent_ms, now_ms)` translates silence duration into an actionable status for
 //! the UI — yellow warning before controllers drop out, red critical after they likely have.
 
+// TD-040 (accept v4): sem ponto autorizado neste módulo — nenhum socket.
+#![cfg_attr(not(test), forbid(clippy::disallowed_types, clippy::disallowed_methods))]
+
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 

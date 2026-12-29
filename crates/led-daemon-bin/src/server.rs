@@ -18,6 +18,9 @@
 //! teste. Não há TCP: `0.0.0.0` não é sequer representável aqui, que é a forma mais forte de
 //! cumprir a regra do ADR-0014.
 
+// TD-040 (accept v4): sem ponto autorizado neste módulo — nenhum socket.
+#![cfg_attr(not(test), forbid(clippy::disallowed_types, clippy::disallowed_methods))]
+
 #![cfg(unix)]
 
 use crate::proto::{code, err_line, event_line, jstr, ok_line, Cmd, ProtoError, Request};
