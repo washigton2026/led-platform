@@ -550,10 +550,10 @@ mod tests {
     const INJETADA: &str = "WifiBlockGuard [sonda injetada: comandos macOS]";
 
     /// **TD-040 (Q6, Q8 (i)): a guarda é sempre a `WifiBlockGuard`.** A sonda é injetada por `com_comandos`: o
-    /// `networksetup` injetado devolve o erro do caso, que o `probe_macos_com` propaga sem o tocar; `Ok(())` são zero
+    /// `networksetup` injetado devolve o erro do caso, que o `probe_macos_com` propaga sem o tocar; `Ok(())` é só cabo, zero
     /// portas Wi-Fi. É o substituto da antiga `GuardaFalsa`, com o mesmo payload, e o nome diz que é injetada.
     fn injetada(r: Result<(), NetworkPolicyError>) -> WifiBlockGuard {
-        WifiBlockGuard::com_comandos(Arc::new(move || r.clone().map(|()| String::new())), Arc::new(|_: &str| None))
+        WifiBlockGuard::com_comandos(Arc::new(move || r.clone().map(|()| "Hardware Port: Ethernet\nDevice: en1\n".into())), Arc::new(|_: &str| Some((true, "\tstatus: active\n\ttype: Ethernet\n".into()))))
     }
     struct SondaFalsa(Presence);
     impl DevicePresence for SondaFalsa {

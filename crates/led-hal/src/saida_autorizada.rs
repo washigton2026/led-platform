@@ -582,7 +582,7 @@ mod tests {
         let real = WifiBlockGuard::real();
         assert!(real.sonda_real(), "a guarda real mede com a sonda do SO");
         let sysfs = WifiBlockGuard::com_sysfs(std::path::PathBuf::from("/nao/existe"));
-        let comandos = WifiBlockGuard::com_comandos(Arc::new(|| Ok(String::new())), Arc::new(|_: &str| None));
+        let comandos = WifiBlockGuard::com_comandos(Arc::new(|| Ok("Hardware Port: Ethernet\nDevice: en1\n".into())), Arc::new(|_: &str| Some((true, "\tstatus: active\n\ttype: Ethernet\n".into()))));
         let nenhuma = WifiBlockGuard::nao_suportada();
         for (nome, g) in [("sysfs", &sysfs), ("comandos", &comandos), ("nao_suportada", &nenhuma)] {
             assert!(!g.sonda_real(), "{nome}: uma sonda injetada nunca é a real");

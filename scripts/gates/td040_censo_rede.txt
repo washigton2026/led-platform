@@ -106,7 +106,7 @@ uso	crates/led-daemon-bin/src/preflight.rs	discover_controllers	1
 uso	crates/led-daemon-bin/src/server.rs	UnixListener	3
 uso	crates/led-daemon-bin/src/server.rs	UnixStream	2
 processo	crates/led-hal/src/network_guard.rs	fn ifconfig_da_corrida	02ed42a30f71b996	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
-processo	crates/led-hal/src/network_guard.rs	fn ifconfig_real	e53775486c944612	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
+processo	crates/led-hal/src/network_guard.rs	fn ifconfig_real	7e609db337217c5c	2026-12-29	o mesmo /sbin/ifconfig, agora com -v: a sonda do macOS lê o type: de cada porta (achado 1 da revisão de 2026-12-29)
 processo	crates/led-hal/src/network_guard.rs	fn networksetup_real	5435db5e1f415a47	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
 processo	crates/led-hal/src/network_guard.rs	fn portas_da_corrida	da64c461584c4093	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)
 emissor	crates/led-daemon-bin/src/output.rs	fn primeiro_nao_coberto	bede0cce77e34bd8	2026-12-26	base da revisão 13: igual ao corpo em 7b8a722 (revisão 12)

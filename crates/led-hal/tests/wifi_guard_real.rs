@@ -69,22 +69,29 @@ fn a_guarda_real_de_producao_concorda_com_o_oraculo_macos() {
     let ns = Command::new("/usr/sbin/networksetup").arg("-listallhardwareports").output().expect("networksetup");
     assert!(ns.status.success(), "networksetup tem de correr nesta máquina");
     let txt = String::from_utf8_lossy(&ns.stdout).to_string();
-    let mut wifi = Vec::new();
+    let mut portas = Vec::new();
     let mut linhas = txt.lines().map(str::trim);
     while let Some(l) = linhas.next() {
-        if l == "Hardware Port: Wi-Fi" || l == "Hardware Port: AirPort" {
+        if let Some(nome) = l.strip_prefix("Hardware Port: ") {
             if let Some(d) = linhas.next().and_then(|d| d.strip_prefix("Device: ")) {
-                wifi.push(d.to_string());
+                portas.push((nome.to_lowercase(), d.to_string()));
             }
         }
     }
-    let (mut ativas, mut duvida) = (Vec::new(), false);
-    for w in &wifi {
-        let o = Command::new("/sbin/ifconfig").arg(w).output().expect("ifconfig");
-        let estado: Vec<String> = String::from_utf8_lossy(&o.stdout).lines().map(str::trim)
-            .filter(|l| l.starts_with("status:")).map(String::from).collect();
-        match (o.status.success(), estado.as_slice()) {
-            (true, [s]) if s == "status: active" => ativas.push(w.clone()),
+    // TD-040: cada porta da lista conta. Só um `type:` de cabo, sob um nome sem indício de rádio, a tira da regra.
+    let (mut ativas, mut duvida) = (Vec::new(), portas.is_empty());
+    for (nome, w) in &portas {
+        let o = Command::new("/sbin/ifconfig").args(["-v", w]).output().expect("ifconfig");
+        let txt = String::from_utf8_lossy(&o.stdout).to_string();
+        let campo = |c: &str| txt.lines().map(str::trim).filter(|l| l.starts_with(c)).map(String::from).collect::<Vec<_>>();
+        let tipo = campo("type:").first().cloned().unwrap_or_default();
+        let radio = nome == "wi-fi" || nome == "airport" || tipo == "type: Wi-Fi";
+        let suspeito = ["wi-fi", "wifi", "airport", "wlan", "wireless", "802.11"].iter().any(|i| nome.contains(i));
+        if o.status.success() && !radio && !suspeito && (tipo == "type: Ethernet" || tipo == "type: IP over Thunderbolt") {
+            continue;
+        }
+        match (o.status.success(), campo("status:").as_slice()) {
+            (true, [s]) if s == "status: active" && radio => ativas.push(w.clone()),
             (true, [s]) if s == "status: inactive" => {}
             _ => duvida = true,
         }

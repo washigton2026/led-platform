@@ -1723,7 +1723,7 @@ mod tests {
     fn a_saida_so_abre_os_alvos_que_a_prova_cobre() {
         use std::sync::Arc;
         // A prova para alvos de rede vem da guarda (sonda injetada a medir «sem WiFi»): só o led-hal a emite.
-        let guarda = led_hal::WifiBlockGuard::com_comandos(Arc::new(|| Ok(String::new())), Arc::new(|_: &str| None));
+        let guarda = led_hal::WifiBlockGuard::com_comandos(Arc::new(|| Ok("Hardware Port: Ethernet\nDevice: en1\n".into())), Arc::new(|_: &str| Some((true, "\tstatus: active\n\ttype: Ethernet\n".into()))));
         let emitir = |alvos: &[SocketAddr]| guarda.autorizar(alvos).em_partes().1.expect("a guarda injetada mede sem WiFi");
         // (tipo de prova, abre?) — escrito à mão
         let tipos: [(&str, bool); 5] =
@@ -1798,7 +1798,7 @@ mod tests {
         if let Some(p) = SaidaAutorizada::so_loopback(alvos) {
             return p;
         }
-        let guarda = led_hal::WifiBlockGuard::com_comandos(Arc::new(|| Ok(String::new())), Arc::new(|_: &str| None));
+        let guarda = led_hal::WifiBlockGuard::com_comandos(Arc::new(|| Ok("Hardware Port: Ethernet\nDevice: en1\n".into())), Arc::new(|_: &str| Some((true, "\tstatus: active\n\ttype: Ethernet\n".into()))));
         guarda.autorizar(alvos).em_partes().1.expect("a guarda injetada mede sem WiFi")
     }
 

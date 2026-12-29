@@ -26,11 +26,11 @@ const ALVO: &str = "192.0.2.10";
 const PRESET: &str = "esp32-poe-wled-ddp";
 
 /// **TD-040 (Q6, Q8 (i)): a guarda é sempre a `WifiBlockGuard`**, com a sonda injetada por `com_comandos`: o
-/// `networksetup` injetado devolve o resultado do caso (o `probe_macos_com` propaga-o sem o tocar) e `Ok(())` são zero
+/// `networksetup` injetado devolve o resultado do caso (o `probe_macos_com` propaga-o sem o tocar) e `Ok(())` é só cabo, zero
 /// portas Wi-Fi. Substitui as antigas guardas falsas (`SondaFalhada`, `WifiAtivo`, `SondaOk`, `GuardaFixa`,
 /// `GuardaEmSequencia`, `SondaFalhadaReal`) com os MESMOS payloads; o nome passa a ser o da guarda injetada.
 fn injetada(r: Result<(), NetworkPolicyError>) -> WifiBlockGuard {
-    WifiBlockGuard::com_comandos(Arc::new(move || r.clone().map(|()| String::new())), Arc::new(|_: &str| None))
+    WifiBlockGuard::com_comandos(Arc::new(move || r.clone().map(|()| "Hardware Port: Ethernet\nDevice: en1\n".into())), Arc::new(|_: &str| Some((true, "\tstatus: active\n\ttype: Ethernet\n".into()))))
 }
 
 /// O nome da guarda injetada por comandos (led-hal).
@@ -517,9 +517,9 @@ fn em_sequencia(resultados: Vec<Result<(), NetworkPolicyError>>) -> (&'static Wi
     let g = WifiBlockGuard::com_comandos(
         Arc::new(move || {
             let i = c.fetch_add(1, Ordering::SeqCst);
-            resultados[i.min(resultados.len() - 1)].clone().map(|()| String::new())
+            resultados[i.min(resultados.len() - 1)].clone().map(|()| "Hardware Port: Ethernet\nDevice: en1\n".into())
         }),
-        Arc::new(|_: &str| None),
+        Arc::new(|_: &str| Some((true, "\tstatus: active\n\ttype: Ethernet\n".into()))),
     );
     (Box::leak(Box::new(g)), consultas)
 }

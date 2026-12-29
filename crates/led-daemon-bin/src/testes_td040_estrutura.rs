@@ -1572,11 +1572,11 @@ fn processos_externos_fixados() {
         assert!(std::panic::catch_unwind(|| iguais(&processos(&m, &fecho), &censo, que)).is_err(), "não visto: {nome}");
     }
     // a sonda do macOS com outro programa no mesmo sítio
-    let (g, de) = ("crates/led-hal/src/network_guard.rs", "Command::new(\"/sbin/ifconfig\").arg(iface)");
+    let (g, de) = ("crates/led-hal/src/network_guard.rs", "Command::new(\"/sbin/ifconfig\").args([\"-v\", iface])");
     let mut m = fontes.clone();
     let t = m.get_mut(g).unwrap();
     assert!(t.contains(de), "premissa: {de}");
-    *t = t.replacen(de, "Command::new(\"/usr/bin/nc\").arg(iface)", 1);
+    *t = t.replacen(de, "Command::new(\"/usr/bin/nc\").args([\"-v\", iface])", 1);
     assert!(std::panic::catch_unwind(|| iguais(&processos(&m, &fecho), &censo, que)).is_err(), "não visto: outro programa");
     let mut m = fontes.clone();
     m.get_mut(s).unwrap().push_str("\nfn d() { if false { std::process::exit(std::process::id() as i32) } }\n");

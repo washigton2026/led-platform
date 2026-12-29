@@ -31,7 +31,7 @@ fn recusada(prova: &SaidaAutorizada, alvo: SocketAddr, caso: &str) {
 fn um_artefacto_de_producao_recusa_a_prova_de_sonda_injetada() {
     let alvo: SocketAddr = "198.51.100.10:4048".parse().unwrap();
     // 1. a sonda injetada mede «sem WiFi» e emite uma prova Verificada
-    let g = WifiBlockGuard::com_comandos(Arc::new(|| Ok(String::new())), Arc::new(|_: &str| None));
+    let g = WifiBlockGuard::com_comandos(Arc::new(|| Ok("Hardware Port: Ethernet\nDevice: en1\n".into())), Arc::new(|_: &str| Some((true, "\tstatus: active\n\ttype: Ethernet\n".into()))));
     let p = g.autorizar(&[alvo]).em_partes().1.expect("a sonda injetada mede «sem WiFi» e emite");
     assert_eq!(p.origem(), Origem::Verificada);
     assert!(p.de_sonda_injetada(), "premissa: a prova regista a proveniência");
