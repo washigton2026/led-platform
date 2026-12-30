@@ -666,7 +666,7 @@ primeiro comando do D6 (2.1).
 | 1.2 | 🟡 O daemon **lê** o `accepts` do pedido. *(Critério reescrito, D-M1-1: a segunda versão é **injectada** nos testes, não posta em `SUPORTADAS`.)* | 🟢 | teste de negociação + recusa por versão |
 | 1.3 | 🟡 Decisões 3–7 do ADR-0031. *(Não foi «uma por commit»: partilham as mesmas funções e assinaturas.)* | 🟢 | cada uma com o seu teste |
 | 1.4 | 🟡 Contrato TS: **sem alteração** (`v` já era `number`); gate `tsc --noEmit` | 🟢 | job `contrato TS` verde |
-| 1.5 | 🟡 **Falsificação:** 7 mutações, 7 apanhadas; controlo sem mutação verde | 🟢 | mutação apanhada |
+| 1.5 | 🟡 **Falsificação:** as 7 mutações do autor foram apanhadas, mas o falsifier (2026-12-29) fez 9 e **8 passaram**: os testes não viam o conjunto de versões de produção nem os clientes. Testes reforçados a 2026-12-30: 9 em 9 apanhadas, controlo verde | 🟢 | mutação apanhada |
 
 ### M2 — Segurança *(D6 + TD-013 / TD-014 / TD-017)*
 

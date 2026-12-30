@@ -2670,3 +2670,55 @@ falsification_required: |
   recusada. Controlo negativo: voltar ao canal ilimitado → vermelho.
 review_by: 2027-01-31
 ```
+
+---
+
+## TD-048 — Uma resposta e um evento podem sair colados na mesma linha do socket de controlo
+
+```yaml
+td_id:     TD-048
+title:     "Depois do `subscribe`, duas threads escrevem no mesmo socket com `writeln!`, que faz uma escrita para o texto e outra para o fim de linha, sem exclusão: as linhas intercalam-se"
+severity:  Medium
+status:    open
+origin:    "Falsifier do Gauntlet do M1 (2026-12-29), reproduzido. Anterior ao M1: acontece igual em 8016111."
+source_files: crates/led-daemon-bin/src/server.rs
+context: |
+  A thread de eventos do `Cmd::Subscribe` usa um `try_clone` do socket em que a thread da ligação escreve as
+  respostas. Sob carga artificial (40 ligações, um evento a cada ~300 us, 3 corridas por versão), as linhas
+  malformadas foram 22/6/26 em 18b1eab e 22/12/20 em 8016111. Exemplo: `{"v":1,"id":16,…}{"v":1,"async":true,…}`.
+impact: |
+  Só afeta quem envia comandos numa ligação já subscrita. O console usa ligações separadas e o `ledctl` faz um
+  comando por ligação. Quem for apanhado perde a resposta e o evento.
+required_fix: |
+  Uma só escrita por linha, com o fim de linha incluído, sob exclusão por ligação.
+falsification_required: |
+  Uma ligação subscrita que envia comandos durante um broadcast contínuo: N > 0 linhas lidas, 0 malformadas.
+  Controlo negativo: voltar às duas escritas sem exclusão → vermelho.
+review_by: 2027-01-31
+```
+
+---
+
+## TD-049 — Três folgas nos clientes e no leitor de JSON do IPC
+
+```yaml
+td_id:     TD-049
+title:     "Os clientes esperam sem prazo por uma resposta ao `hello` que não seja JSON ou não tenha `id`; `ledctl subscribe` sai logo, contra o `--help`; os números do JSON passam por `f64`"
+severity:  Low
+status:    open
+origin:    "Falsifier do Gauntlet do M1 (2026-12-29). O (1) foi reproduzido também em 8016111; o (2) e o (3) foram executados em 18b1eab, em código que o M1 não alterou."
+source_files: crates/led-daemon-bin/src/bin/ledctl.rs, crates/led-console-bin/src/ipc.rs, crates/led-daemon-bin/src/json.rs
+context: |
+  (1) `ledctl` e console saltam as linhas sem `id`, por as tomarem por eventos, e o socket não tem prazo de leitura.
+  (2) O `ledctl subscribe` imprime a confirmação e sai com 0, sem mostrar eventos.
+  (3) O `id` 9007199254740993 volta como …992; em `accepts`, 2^64 satura e `1.00000000000000000001` é lido como 1.
+impact: |
+  (1) Só contra um daemon defeituoso ou outro processo no mesmo socket. (2) O operador não vê os eventos que pediu.
+  (3) Só com números acima de 2^53, que nenhum cliente do repositório usa.
+required_fix: |
+  (1) Prazo de leitura no `hello`, ou linha ilegível passa a erro. (2) Ciclo de leitura depois do `subscribe`, ou
+  corrigir a ajuda. (3) Recusar inteiros acima de 2^53.
+falsification_required: |
+  Um teste por ponto, cada um vermelho sem a correção respetiva.
+review_by: 2027-01-31
+```

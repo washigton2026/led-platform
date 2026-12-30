@@ -18,16 +18,22 @@ struct Fixture {
     flag: Arc<AtomicBool>,
 }
 
+/// O servidor **de produção**: o conjunto de versões é o que `Server::bind` escolheu. Não passar por `com_versoes`:
+/// substituiria esse conjunto, e um `bind` errado ficava verde.
 fn subir(nome: &str) -> Fixture {
-    subir_com(nome, led_daemon_bin::proto::SUPORTADAS)
+    arrancar(nome, |s| s)
 }
 
 /// Com um conjunto de versões **injectado**: é o que torna o invariante 4 do ADR-0031 mensurável.
 fn subir_com(nome: &str, versoes: &'static [u64]) -> Fixture {
+    arrancar(nome, |s| s.com_versoes(versoes))
+}
+
+fn arrancar(nome: &str, preparar: impl FnOnce(Server) -> Server) -> Fixture {
     let path = std::env::temp_dir().join(format!("lumyx-gs3-{nome}-{}.sock", std::process::id()));
     let flag = Arc::new(AtomicBool::new(false));
     let cp = ControlPlane::new(Arc::clone(&flag));
-    let srv = Server::bind(&path).expect("bind").com_versoes(versoes);
+    let srv = preparar(Server::bind(&path).expect("bind"));
     srv.spawn(Arc::clone(&cp));
     Fixture { path, cp, flag }
 }
@@ -513,20 +519,28 @@ fn antes_do_vinculo_responde_se_em_v1() {
     }
 }
 
-/// **D-M1-1** — a injecção é só dos testes, e os clientes não escrevem o envelope à mão.
+/// **D-M1-3** no servidor de produção: em v1, o único caso alcançável hoje, o segundo `hello` também é recusado e a
+/// ligação continua viva.
 #[test]
-fn a_producao_so_negoceia_suportadas_e_nao_escreve_o_envelope_a_mao() {
-    let main = include_str!("../src/main.rs");
-    assert!(main.contains("Server::bind("), "extração vazia seria um gate vacuoso (KB-012)");
-    assert!(!main.contains("com_versoes"), "main.rs tem de negociar proto::SUPORTADAS");
-    assert!(!include_str!("../src/run.rs").contains("com_versoes"));
+fn em_producao_um_segundo_hello_e_recusado() {
+    let f = subir("m1-hello-2x");
+    let mut c = Cliente::ligar(&f).unwrap();
+    assert_eq!(campo(&c.hello(), "ok"), "true");
+    let r = c.hello();
+    assert_eq!((campo(&r, "v"), erro_code(&r)), ("1".into(), "bad_request".into()), "{r}");
+    let r = c.envia(r#"{"v":1,"id":3,"cmd":"ping"}"#);
+    assert_eq!(campo(&r, "pong"), "true", "a ligação tinha de sobreviver: {r}");
+}
 
-    let clientes = [
-        ("ledctl.rs", include_str!("../src/bin/ledctl.rs")),
-        ("console ipc.rs", include_str!("../../led-console-bin/src/ipc.rs")),
-    ];
-    for (nome, fonte) in clientes {
-        assert!(fonte.contains("pedido_line("), "{nome}: extração vazia (KB-012)");
-        assert!(!fonte.contains(r#""v":"#), "{nome} escreve o envelope à mão; usa proto::pedido_line");
-    }
+/// A recusa por linha longa também sai no dialecto da ligação (o ramo não passa por `Request::analisar`).
+#[test]
+fn a_linha_longa_e_recusada_no_dialecto_da_ligacao() {
+    let f = subir_com("m1-longa", BILINGUE);
+    let mut c = Cliente::ligar(&f).unwrap();
+    hello_com(&mut c, "[1,2]");
+    // Exactamente um byte acima do teto e sem `\n`: o servidor lê tudo antes de fechar, e o fecho não apaga a resposta.
+    c.s.write_all(&vec![b'x'; led_daemon_bin::limits::MAX_LINE + 1]).unwrap();
+    let r = c.le();
+    assert_eq!((campo(&r, "v"), erro_code(&r)), ("2".into(), "bad_request".into()), "{r}");
+    assert!(erro_detalhe(&r).contains("demasiado longa"), "{r}");
 }

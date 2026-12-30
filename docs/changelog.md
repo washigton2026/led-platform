@@ -66,6 +66,32 @@ entrada, não estrutural; fica aqui. «estrutural, sem ADR» = não promovida no
 
 ---
 
+### 2026-12-30 — M1: testes reforçados depois do falsifier
+
+**Done.**
+- O falsifier do Gauntlet (2026-12-29) não achou defeito no comportamento do M1, mas 8 das suas 9 mutações deixavam a
+  suite verde. A entrada de 2026-12-28 («7 mutações, 7 vermelhas») é verdadeira e não media isto.
+- `tests/ipc.rs`: `subir()` volta a medir o conjunto que `Server::bind` escolhe (era cobertura retirada pelo M1);
+  segundo `hello` em produção; linha longa numa ligação v2.
+- Novos: `versoes_gate.rs` (texto, corre também no Windows), `versoes_processos.rs` (binários `led-daemon` e `ledctl`) e
+  `led-console-bin/tests/negociacao.rs` (console contra um daemon falso).
+- TD-048 (linhas intercaladas depois do `subscribe`) e TD-049 (três folgas menores) abertos: anteriores ao M1. O ledger
+  fica em 44 TD · 25 OK · 17 open · 2 wontfix.
+
+**Invariants verified** (Linux, container de nuvem, 2026-12-30).
+- As 9 mutações, cada uma em cópia e target próprios: 9 vermelhas; controlo verde. A do envelope escrito à mão com aspas
+  escapadas só é apanhada pelo gate de texto, porque com uma só versão o efeito é igual.
+- `cargo test --workspace`: 1279 passed · 0 failed · 10 ignored · 113 binários; clippy `-D warnings` exit 0; `tsc_gate.sh`
+  exit 0; `audit_gate.py` 0 Critical.
+
+**Pending.**
+- CI lida no log, ronda final do Gauntlet e `~/lumyx-e2e.sh`.
+
+**Decisions.**
+- Nenhuma. O código de produção não mudou, só um comentário em `server.rs`.
+
+---
+
 ### 2026-12-28 — M1: negociação de versão do IPC por ligação (ADR-0031, decisões 1–7)
 
 **Done.**

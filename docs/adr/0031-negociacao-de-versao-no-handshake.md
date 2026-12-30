@@ -255,7 +255,8 @@ revisto por inteiro — o chão é o que sustenta as decisões 3 e 6.
 
 1. **A v2 entra em produção com o primeiro comando v2, não antes.** O «gatilho» deste ADR é o
    blackout do D6. O mecanismo fica pronto e é provado com um conjunto **injectado**
-   (`Server::com_versoes(&[1, 2])`); um gate estrutural impede o `main.rs`/`run.rs` de o usar.
+   (`Server::com_versoes(&[1, 2])`); o gate `tests/versoes_gate.rs` reprova qualquer uso em `src/`, e
+   `tests/versoes_processos.rs` mede o que o binário oferece.
 2. **Depois do vínculo, só se aceita a versão vinculada.** Uma linha noutro `v`, mesmo suportado,
    é `unsupported_version`, e o detalhe nomeia o dialecto da ligação. A ligação continua viva.
 3. **Um segundo `hello` não renegoceia:** `bad_request`, ligação viva, dialecto inalterado. Mudá-lo

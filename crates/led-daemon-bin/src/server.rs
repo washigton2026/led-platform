@@ -203,8 +203,8 @@ pub struct Server {
     listener: UnixListener,
     path: std::path::PathBuf,
     /// As versões que este servidor negoceia. Em produção é **sempre** [`crate::proto::SUPORTADAS`]
-    /// — `bind` não aceita outra coisa, e um gate estrutural impede `main.rs`/`run.rs` de chamar
-    /// [`Server::com_versoes`].
+    /// — `bind` não aceita outra coisa, e o gate `tests/versoes_gate.rs` reprova qualquer uso de
+    /// [`Server::com_versoes`] em `src/`.
     versoes: &'static [u64],
 }
 
