@@ -269,7 +269,7 @@ Governance: `scripts/audit_gate.py` (KB-012) — medido localmente sobre a árvo
 | 0014 | IPC e segurança UI↔engine | ✅ aceito, **UDS implementado** (GS3); auth de LAN continua vazia |
 | 0015 | preview lossy fora do hot-path | ✅ aceito, ⬜ **não implementado** |
 | 0016 | stack do console | ✅ **aceito (2026-08-09)** — **React + TypeScript**, com os tipos GERADOS do Rust |
-| 0017 | blackout × heartbeat | ✅ **aceito (2026-09-01)**, ✅ **máscara implementada (2026-09-04, `1030a7e`)** no `OutputManager`, a jusante de `record()` — decisões 1–5, 7 e 8, cada uma com teste; ⬜ decisão **6 por implementar** (exige `PROTOCOL_V = 2`; ver ADR-0031); ⬜ **9.C por medir** (rig). O **D6** — o botão no console — continua aberto |
+| 0017 | blackout × heartbeat | ✅ **aceito (2026-09-01)**, ✅ **máscara implementada (2026-09-04, `1030a7e`)** no `OutputManager`, a jusante de `record()` — decisões 1–5, 7 e 8, cada uma com teste; ⬜ decisão **6 por implementar** (exige a v2; a negociação do ADR-0031 está feita, falta o comando); ⬜ **9.C por medir** (rig). O **D6** — o botão no console — continua aberto |
 | 0018 | HardwareProfile | ✅ implementado (5 slices) |
 | 0019 | calibração por-output no HAL | ✅ |
 | 0020 | `WhiteMode::MinSubtract` | ✅ |
@@ -283,7 +283,7 @@ Governance: `scripts/audit_gate.py` (KB-012) — medido localmente sobre a árvo
 | 0028 | topologia da Web Platform e a fronteira de estado | ✅ aceito (`docs/adr/0028-web-platform-topology-and-state-boundary.md:3`) e **implementado** — `console-web/`, com o único `fetch` em `console-web/src/transport/api.ts:141` |
 | 0029 | saída multi-controlador (N nós, um mapa) | ✅ aceito (`docs/adr/0029-saida-multi-controlador.md:3`) e **implementado** — `OutputConfig.alvos` (`crates/led-daemon-bin/src/output.rs:247`) |
 | 0030 | portas físicas: a porta é subdivisão de **endereçamento** | ✅ **implementado** na FASE C (`docs/adr/0030-portas-fisicas-subdivisao-de-enderecamento.md:3`) — `Capabilities.ports` (`crates/led-hardware-profile/src/lib.rs:126`) e o daemon a pedir a repartição ao dono (`crates/led-daemon-bin/src/output.rs:210`). Fica aberta, **por decisão**, a pendência do §5 (`max_pixels % ports != 0`), com o gatilho por disparar; e as portas continuam **NÃO MEDIDO** em hardware |
-| 0031 | negociação de versão no handshake (o `hello` viaja em `v:1`) | ✅ aceito (`docs/adr/0031-negociacao-de-versao-no-handshake.md:3`) · 🟢 **a metade emissora da decisão 2 está implementada** — o `accepts` é **derivado** de `SUPORTADAS` (`crates/led-daemon-bin/src/proto.rs:25`), no `hello` (`crates/led-daemon-bin/src/server.rs:306`) e na recusa por versão (`crates/led-daemon-bin/src/proto.rs:176`) · 🟡 a decisão 2 **não fecha** enquanto o daemon não **ler** o `accepts` do pedido · ⬜ **decisões 1, 3, 4, 5, 6 e 7 por implementar** — exigem estado de versão **por ligação** e uma segunda versão suportada; `SUPORTADAS` tem um só elemento e `PROTOCOL_V` continua 1 (`crates/led-daemon-bin/src/proto.rs:33`) |
+| 0031 | negociação de versão no handshake (o `hello` viaja em `v:1`) | ✅ aceito e **implementado** no M1 (2026-12-28), decisões 1–7 e Emenda 1. `SUPORTADAS` continua `[1]`: a v2 entra com o primeiro comando do D6 |
 
 ---
 
@@ -383,7 +383,7 @@ verdade) e o contrato de tipos em [ADR-0027](adr/0027-contrato-tipos-rust-typesc
 | D3 | **Shell do console**: HTTP + SSE + AppShell + design system + transporte + `load`/`unload` | ✅ **feito** |
 | D4 | **Preview WebGPU**: cópia downsampled, rate-limited, **lossy por contrato** (ADR-0015) | ⬜ **desbloqueado, não iniciado.** Mecanismo decidido: **evento no canal `subscribe`** (ADR-0015 Emenda 1); o ADR-0027 Emenda 4 classifica evento novo como **aditivo**, logo **não** depende do `PROTOCOL_V=2`. O bloqueio real é que o «fora do hot-path» **não existe no daemon**. A pré-condição `led-triple` (extracção + Miri limpo) está **feita** |
 | D5 | **Timeline visual**: waveform de áudio, clips, keyframes — o `led-sequencer` já tem o modelo | ⬜ depende de D3 |
-| D6 | **Blackout**: botão + confirmação em duas fases + log auditável. **Sem atalho de teclado nesta fatia** (ADR-0017, decisão 10) | ⬜ **desbloqueado, não landado** — o B1 fechou a 2026-09-01. A pré-condição **escape por device** deixou de faltar: aterrou com a máscara em `1030a7e` (2026-09-04). O bloqueio actual é outro — a decisão 6 (duas fases) exige `PROTOCOL_V = 2` e `PROTOCOL_V` é 1; ver ADR-0031 — **aceite**, com a metade **emissora** da decisão 2 já implementada (o `accepts` derivado de `SUPORTADAS`), e as decisões 1 e 3–7 **por implementar**: é o estado de versão **por ligação** e a segunda versão em `SUPORTADAS` que ainda faltam, não o documento |
+| D6 | **Blackout**: botão + confirmação em duas fases + log auditável. **Sem atalho de teclado nesta fatia** (ADR-0017, decisão 10) | ⬜ **desbloqueado, não landado** — o B1 fechou a 2026-09-01. A pré-condição **escape por device** deixou de faltar: aterrou com a máscara em `1030a7e` (2026-09-04). A negociação de versão (ADR-0031) está implementada desde o M1 (2026-12-28). Falta o próprio D6: o comando, que põe a v2 em `SUPORTADAS`, e antes dele o TD-045 (token de confirmação) |
 | D7 | **Editor de layout**: desenhar modelos, posicionar no palco | ⬜ depende de D3 |
 | D8 | **Empacotamento**: app desktop com webview do SO | ⬜ depende de D3, D4 |
 
@@ -656,22 +656,23 @@ passo, com o seu «sim». **Nenhum marco antes do M6 se declara «pronto para sh
 
 ### M1 — PROTOCOL_V = 2 *(pré-requisito do D6)*
 
-Hoje `PROTOCOL_V = 1` e `SUPORTADAS` tem **um** elemento. O ADR-0031 está **aceite**; a metade
-**emissora** da decisão 2 está feita.
+🟡 **Implementado a 2026-12-28** (ADR-0031, decisões 1–7 e Emenda 1), **por integrar**: falta o Gauntlet
+N3 e a CI lida no log. `SUPORTADAS` continua `[1]` por decisão do proprietário (D-M1-1): a v2 entra com o
+primeiro comando do D6 (2.1).
 
 | # | Passo | Tipo | Aceitação |
 |---|---|---|---|
-| 1.1 | Estado de versão **por ligação** no daemon | 🟢 | teste: duas ligações, versões distintas |
-| 1.2 | Segunda versão em `SUPORTADAS`; o daemon **lê** o `accepts` do pedido | 🟢 | teste de negociação + recusa por versão |
-| 1.3 | Decisões 3–7 do ADR-0031, **uma por commit** | 🟢 | cada uma com o seu teste |
-| 1.4 | Regenerar o contrato TS; gate `tsc --noEmit` | 🟢 | job `contrato TS` verde |
-| 1.5 | **Falsificação:** mutar o `accepts` e ver o teste falhar | 🟢 | mutação apanhada |
+| 1.1 | 🟡 Estado de versão **por ligação** no daemon | 🟢 | teste: duas ligações, versões distintas, respostas **e eventos** |
+| 1.2 | 🟡 O daemon **lê** o `accepts` do pedido. *(Critério reescrito, D-M1-1: a segunda versão é **injectada** nos testes, não posta em `SUPORTADAS`.)* | 🟢 | teste de negociação + recusa por versão |
+| 1.3 | 🟡 Decisões 3–7 do ADR-0031. *(Não foi «uma por commit»: partilham as mesmas funções e assinaturas.)* | 🟢 | cada uma com o seu teste |
+| 1.4 | 🟡 Contrato TS: **sem alteração** (`v` já era `number`); gate `tsc --noEmit` | 🟢 | job `contrato TS` verde |
+| 1.5 | 🟡 **Falsificação:** as 7 mutações do autor foram apanhadas, mas o falsifier (2026-12-29) fez 9 e **8 passaram**: os testes não viam o conjunto de versões de produção nem os clientes. Testes reforçados a 2026-12-30: 9 em 9 apanhadas, controlo verde | 🟢 | mutação apanhada |
 
 ### M2 — Segurança *(D6 + TD-013 / TD-014 / TD-017)*
 
 | # | Passo | Tipo | Aceitação |
 |---|---|---|---|
-| 2.1 | **D6** — botão + **confirmação em duas fases** (decisão 6 do ADR-0017; exige M1) | 🟢 | teste do fluxo de duas fases |
+| 2.1 | **D6** — botão + **confirmação em duas fases** (decisão 6 do ADR-0017; exige M1) | 🟢 | teste do fluxo de duas fases; segundo `hello` em `v:1` numa ligação v2 confirmado e testado (ADR-0031, Emenda 1, ponto 3) |
 | 2.2 | **D6** — **log auditável** de cada blackout (quem/quando/estado) | 🟢 | entrada no log por comando |
 | 2.3 | **D6** — **sem atalho de teclado** nesta fatia (decisão 10) | 🟢 | teste que prova a ausência |
 | 2.4 | **TD-013**: autenticar o artefacto recortado **antes** do playback | 🟢 | teste com artefacto adulterado é recusado |
@@ -857,7 +858,7 @@ compilação. Se for preciso paralelizar, é o primeiro candidato.
    pelo #26 (R4.1, stale por conteúdo, sem git). O **TD-025** (High) entra como
    `pending-verification`: a evidência existe, mas não num formato que o gate aceite.
    *(**TD-025 closed** — PR #16 mergeado, `159c1c6` (2026-10-04); medido em 42ebb90 (2026-10-08), debt gate da CI run 37735192636 lido no log.)*
-4. **M1** (PROTOCOL_V=2) — muda o protocolo IPC: exige autorização antes de começar.
+4. **M1** (PROTOCOL_V=2) — autorizado pelo proprietário e implementado a 2026-12-28, **por integrar**: ver a secção M1.
 
 Em paralelo e desde já, na trilha humana: **6.0** (WLAN → cabo nos nós 2–5).
 

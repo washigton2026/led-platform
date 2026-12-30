@@ -3,9 +3,8 @@
 - **Status:** 🟢 **aceito** — a **máscara** está implementada
   (`crates/led-daemon-bin/src/output.rs`, commit `1030a7e`): decisões **1–5, 7 e 8**, cada uma
   com teste em `crates/led-daemon-bin/tests/blackout.rs`. ⬜ **Decisão 6 por implementar** —
-  exige `PROTOCOL_V = 2` (Emenda 3 do ADR-0027) e `PROTOCOL_V` é 1
-  (`crates/led-daemon-bin/src/proto.rs:17`); o ADR-0031, que faz a negociação descer
-  limpamente, está aceite e **não** implementado. ⬜ **Decisão 9.C por medir** — exige o rig.
+  exige a v2 do IPC (Emenda 3 do ADR-0027). A negociação do ADR-0031 está implementada (M1,
+  2026-12-28); falta o comando, que é o que põe a v2 em `SUPORTADAS`. ⬜ **Decisão 9.C por medir** — exige o rig.
   O **D6** — o botão no console, tal como `docs/ROADMAP.md:328` o define — continua **aberto**:
   o que aterrou é a **pré-condição** dele, não ele.
 - **Data original:** 2026-07-26 · **Decidido:** 2026-09-01 · **Revisão da decisão 9:** 2026-09-02

@@ -18,11 +18,22 @@ struct Fixture {
     flag: Arc<AtomicBool>,
 }
 
+/// O servidor **de produção**: o conjunto de versões é o que `Server::bind` escolheu. Não passar por `com_versoes`:
+/// substituiria esse conjunto, e um `bind` errado ficava verde.
 fn subir(nome: &str) -> Fixture {
+    arrancar(nome, |s| s)
+}
+
+/// Com um conjunto de versões **injectado**: é o que torna o invariante 4 do ADR-0031 mensurável.
+fn subir_com(nome: &str, versoes: &'static [u64]) -> Fixture {
+    arrancar(nome, |s| s.com_versoes(versoes))
+}
+
+fn arrancar(nome: &str, preparar: impl FnOnce(Server) -> Server) -> Fixture {
     let path = std::env::temp_dir().join(format!("lumyx-gs3-{nome}-{}.sock", std::process::id()));
     let flag = Arc::new(AtomicBool::new(false));
     let cp = ControlPlane::new(Arc::clone(&flag));
-    let srv = Server::bind(&path).expect("bind");
+    let srv = preparar(Server::bind(&path).expect("bind"));
     srv.spawn(Arc::clone(&cp));
     Fixture { path, cp, flag }
 }
@@ -344,11 +355,8 @@ fn um_passo_de_cada_lado_do_teto_muda_o_veredito() {
 
 // ── ADR-0031, fatia 1-A: `accepts` derivado da fonte única ───────────────────
 //
-// O que estes três testes **não** provam, escrito para não ser arredondado: não há v2, não há
-// estado de versão por ligação, e a decisão 3 (`max(∩)`) continua por implementar. O invariante
-// 4 do ADR — resposta na versão *da ligação* — é **NOT MEASURED**, e não pode deixar de o ser
-// com uma só versão suportada: com um elemento, «versão da ligação» e «versão do daemon» são
-// indistinguíveis. É a lição do ADR-0029 §8, onde com um alvo «por nó» e «agregado» eram iguais.
+// Com uma só versão, «versão da ligação» e «versão do daemon» são indistinguíveis (ADR-0029 §8).
+// O invariante 4 mede-se mais abaixo, com um conjunto injectado.
 
 /// **I1** — o `hello` em `v:1` continua a ser aceite. É o chão da decisão 1 do ADR-0031, e o
 /// chão não é negociável: nenhuma mudança em `SUPORTADAS` o pode derrubar.
@@ -421,4 +429,118 @@ fn o_accepts_do_hello_e_derivado_da_fonte_unica() {
         r.contains(&format!(r#""accepts":{esperado}"#)),
         "o `accepts` do hello tem de ser {esperado}, derivado de SUPORTADAS; linha: {r}"
     );
+}
+
+// ── ADR-0031, M1: negociação por ligação ─────────────────────────────────────
+
+const BILINGUE: &[u64] = &[1, 2];
+
+fn hello_com(c: &mut Cliente, accepts: &str) -> String {
+    c.envia(&format!(r#"{{"v":1,"id":1,"cmd":"hello","client":"t","accepts":{accepts}}}"#))
+}
+
+/// **I4** — a resposta **e os eventos** saem na versão da ligação, não na do daemon. Duas
+/// ligações simultâneas, dialectos diferentes, o mesmo evento.
+#[test]
+fn duas_ligacoes_falam_dialectos_diferentes_em_respostas_e_eventos() {
+    let f = subir_com("m1-i4", BILINGUE);
+    let mut ligacoes = Vec::new();
+    for (accepts, n) in [("[1]", "1"), ("[1,2]", "2")] {
+        let mut c = Cliente::ligar(&f).unwrap();
+        let h = hello_com(&mut c, accepts);
+        assert_eq!(campo(&h, "v"), "1", "a resposta ao hello viaja no chão: {h}");
+        assert_eq!(campo(&h, "protocol"), n, "{h}");
+        assert_eq!(campo(&h, "accepts"), parse("[1,2]").unwrap().to_string(), "{h}");
+        ligacoes.push((c, n));
+    }
+    for (c, n) in &mut ligacoes {
+        let r = c.envia(&format!(r#"{{"v":{n},"id":2,"cmd":"version"}}"#));
+        assert_eq!((campo(&r, "v"), campo(&r, "protocol")), (n.to_string(), n.to_string()), "{r}");
+        // Uma recusa também sai no dialecto da ligação.
+        let r = c.envia(&format!(r#"{{"v":{n},"id":3,"cmd":"nao_existe"}}"#));
+        assert_eq!((campo(&r, "v"), erro_code(&r)), (n.to_string(), "unknown_command".into()), "{r}");
+        let r = c.envia(&format!(r#"{{"v":{n},"id":4,"cmd":"subscribe"}}"#));
+        assert_eq!(campo(&r, "ok"), "true", "{r}");
+    }
+    f.cp.broadcast(r#"{"event":"m1"}"#);
+    for (c, n) in &mut ligacoes {
+        let e = c.le();
+        assert!(e.contains(r#""event":"m1""#), "{e}");
+        assert_eq!(campo(&e, "v"), *n, "o evento sai no dialecto do subscritor: {e}");
+    }
+}
+
+/// **I5** — sem intersecção: recusa em `v:1` que nomeia os dois conjuntos, a ligação continua
+/// viva **e por negociar**: um novo `hello` ainda a pode vincular.
+#[test]
+fn sem_interseccao_a_ligacao_continua_viva_e_por_negociar() {
+    let f = subir_com("m1-i5", BILINGUE);
+    let mut c = Cliente::ligar(&f).unwrap();
+    let r = hello_com(&mut c, "[3,4]");
+    assert_eq!((campo(&r, "v"), erro_code(&r)), ("1".into(), "unsupported_version".into()), "{r}");
+    let d = erro_detalhe(&r);
+    assert!(d.contains("[3,4]") && d.contains("[1,2]"), "{d}");
+
+    let r = c.envia(r#"{"v":1,"id":2,"cmd":"ping"}"#);
+    assert_eq!(erro_code(&r), "unauthenticated", "um hello recusado não autentica: {r}");
+    let r = hello_com(&mut c, "[2]");
+    assert_eq!(campo(&r, "protocol"), "2", "{r}");
+}
+
+/// **D-M1-3** — um segundo `hello` não renegoceia, e a ligação continua na versão que tinha.
+/// **D-M1-2** — uma linha noutra versão, mesmo suportada, é recusada no dialecto da ligação.
+#[test]
+fn depois_do_vinculo_o_dialecto_nao_muda() {
+    let f = subir_com("m1-revinculo", BILINGUE);
+    let mut c = Cliente::ligar(&f).unwrap();
+    hello_com(&mut c, "[1,2]");
+
+    let r = c.envia(r#"{"v":2,"id":7,"cmd":"hello","accepts":[1]}"#);
+    assert_eq!((campo(&r, "v"), erro_code(&r)), ("2".into(), "bad_request".into()), "{r}");
+    let r = c.envia(r#"{"v":1,"id":8,"cmd":"ping"}"#);
+    assert_eq!((campo(&r, "v"), erro_code(&r)), ("2".into(), "unsupported_version".into()), "{r}");
+    let r = c.envia(r#"{"v":2,"id":9,"cmd":"version"}"#);
+    assert_eq!(campo(&r, "protocol"), "2", "a ligação tinha de sobreviver em v:2: {r}");
+}
+
+/// **Decisão 6** — antes do vínculo tudo sai em `v:1`, seja qual for a versão pedida.
+#[test]
+fn antes_do_vinculo_responde_se_em_v1() {
+    let f = subir_com("m1-chao", BILINGUE);
+    let mut c = Cliente::ligar(&f).unwrap();
+    for (linha, codigo) in [
+        (r#"{"v":2,"id":1,"cmd":"hello"}"#, "unsupported_version"),
+        (r#"{"v":1,"id":1,"cmd":"ping"}"#, "unauthenticated"),
+        (r#"{"v":1,"id":1,"cmd":"hello","accepts":"x"}"#, "bad_request"),
+        ("lixo", "bad_request"),
+    ] {
+        let r = c.envia(linha);
+        assert_eq!((campo(&r, "v"), erro_code(&r)), ("1".into(), codigo.into()), "{linha} → {r}");
+    }
+}
+
+/// **D-M1-3** no servidor de produção: em v1, o único caso alcançável hoje, o segundo `hello` também é recusado e a
+/// ligação continua viva.
+#[test]
+fn em_producao_um_segundo_hello_e_recusado() {
+    let f = subir("m1-hello-2x");
+    let mut c = Cliente::ligar(&f).unwrap();
+    assert_eq!(campo(&c.hello(), "ok"), "true");
+    let r = c.hello();
+    assert_eq!((campo(&r, "v"), erro_code(&r)), ("1".into(), "bad_request".into()), "{r}");
+    let r = c.envia(r#"{"v":1,"id":3,"cmd":"ping"}"#);
+    assert_eq!(campo(&r, "pong"), "true", "a ligação tinha de sobreviver: {r}");
+}
+
+/// A recusa por linha longa também sai no dialecto da ligação (o ramo não passa por `Request::analisar`).
+#[test]
+fn a_linha_longa_e_recusada_no_dialecto_da_ligacao() {
+    let f = subir_com("m1-longa", BILINGUE);
+    let mut c = Cliente::ligar(&f).unwrap();
+    hello_com(&mut c, "[1,2]");
+    // Exactamente um byte acima do teto e sem `\n`: o servidor lê tudo antes de fechar, e o fecho não apaga a resposta.
+    c.s.write_all(&vec![b'x'; led_daemon_bin::limits::MAX_LINE + 1]).unwrap();
+    let r = c.le();
+    assert_eq!((campo(&r, "v"), erro_code(&r)), ("2".into(), "bad_request".into()), "{r}");
+    assert!(erro_detalhe(&r).contains("demasiado longa"), "{r}");
 }

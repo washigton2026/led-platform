@@ -6,6 +6,8 @@
 #[cfg(unix)]
 use led_daemon_bin::json::parse;
 #[cfg(unix)]
+use led_daemon_bin::proto::{hello_line, pedido_line, versao_do_hello, SUPORTADAS};
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
@@ -104,10 +106,11 @@ fn main() {
         std::process::exit(2);
     };
 
-    let pedido = match cmd.as_str() {
-        "ping" | "version" | "status" | "unload" | "play" | "pause" | "stop" | "subscribe" => {
-            format!(r#"{{"v":1,"id":2,"cmd":"{cmd}"}}"#)
-        }
+    // O fragmento do pedido **sem** o envelope: a versão só se conhece depois do `hello`
+    // (ADR-0031), e é `pedido_line` que a põe na linha.
+    let resto_do_pedido = match cmd.as_str() {
+        "ping" | "version" | "status" | "unload" | "play" | "pause" | "stop" | "subscribe"
+        | "shutdown" => String::new(),
         "load" => {
             let Some(path) = resto.get(1) else {
                 eprintln!("erro: `load` exige um ficheiro\n\n{USAGE}");
@@ -115,7 +118,7 @@ fn main() {
             };
             let ai = resto.iter().any(|a| a == "--assume-integrity");
             format!(
-                r#"{{"v":1,"id":2,"cmd":"load","args":{{"path":"{}","assume_integrity":{ai}}}}}"#,
+                r#","args":{{"path":"{}","assume_integrity":{ai}}}"#,
                 led_daemon_bin::json::escape(path)
             )
         }
@@ -124,9 +127,8 @@ fn main() {
                 eprintln!("erro: `seek` exige milissegundos (inteiro >= 0)\n\n{USAGE}");
                 std::process::exit(2);
             };
-            format!(r#"{{"v":1,"id":2,"cmd":"seek","args":{{"to_ms":{ms}}}}}"#)
+            format!(r#","args":{{"to_ms":{ms}}}"#)
         }
-        "shutdown" => r#"{"v":1,"id":2,"cmd":"shutdown"}"#.to_string(),
         outro => {
             eprintln!("erro: comando desconhecido `{outro}`\n\n{USAGE}");
             std::process::exit(2);
@@ -148,14 +150,19 @@ fn main() {
         }
     });
 
-    // Handshake obrigatório.
-    let hello = r#"{"v":1,"id":1,"cmd":"hello","client":"ledctl/0.1"}"#;
-    if send(&mut stream, hello).is_err() {
+    // Handshake obrigatório, sempre em `v:1` (ADR-0031, decisão 1).
+    if send(&mut stream, &hello_line(1, "ledctl/0.1")).is_err() {
         eprintln!("erro: falha ao enviar o handshake");
         std::process::exit(3);
     }
-    match read_reply(&mut reader) {
-        Ok(l) if ok(&l) => {}
+    let versao = match read_reply(&mut reader) {
+        Ok(l) if ok(&l) => match versao_do_hello(&l, SUPORTADAS) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("erro: {e}");
+                std::process::exit(1);
+            }
+        },
         Ok(l) => {
             println!("{l}");
             eprintln!("erro: handshake recusado");
@@ -165,9 +172,9 @@ fn main() {
             eprintln!("erro: {e}");
             std::process::exit(3);
         }
-    }
+    };
 
-    let _ = send(&mut stream, &pedido);
+    let _ = send(&mut stream, &pedido_line(versao, 2, &cmd, &resto_do_pedido));
     let resposta = match read_reply(&mut reader) {
         Ok(l) => l,
         Err(e) => {
@@ -185,7 +192,8 @@ fn main() {
             .unwrap_or_default();
         // O token vem no detalhe, entre aspas: `repita com "confirm":"cfm-…"`.
         if let Some(tok) = detail.split('"').nth(3) {
-            let segunda = format!(r#"{{"v":1,"id":3,"cmd":"shutdown","confirm":"{tok}"}}"#);
+            let resto = format!(r#","confirm":"{}""#, led_daemon_bin::json::escape(tok));
+            let segunda = pedido_line(versao, 3, "shutdown", &resto);
             let _ = send(&mut stream, &segunda);
             match read_reply(&mut reader) {
                 Ok(l) => {

@@ -20,7 +20,10 @@
 
 #![cfg(unix)]
 
-use crate::proto::{code, err_line, event_line, jstr, ok_line, Cmd, ProtoError, Request};
+use crate::proto::{
+    code, err_line, event_line, jstr, lista_json, negociar, ok_line, Cmd, EstadoDaLigacao, ProtoError,
+    Request, Versao,
+};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::SocketAddr;
@@ -119,7 +122,9 @@ pub struct ControlPlane {
     jobs_tx: mpsc::Sender<Job>,
     jobs_rx: Mutex<mpsc::Receiver<Job>>,
     pub snapshot: Mutex<Snapshot>,
-    subs: Mutex<Vec<mpsc::Sender<String>>>,
+    /// Cada subscritor com **o dialecto da sua ligação** (ADR-0031, decisão 3): o mesmo evento
+    /// sai em `v:1` para uma e em `v:2` para outra.
+    subs: Mutex<Vec<(Versao, mpsc::Sender<String>)>>,
     pub shutdown: Arc<AtomicBool>,
     pending_token: Mutex<Option<String>>,
     token_seq: AtomicU64,
@@ -147,10 +152,24 @@ impl ControlPlane {
 
     /// Publica um evento para quem fez `subscribe`. Ligações mortas são **podadas** — sem
     /// isto, um cliente que morre deixa um `Sender` a acumular para sempre.
+    ///
+    /// Serializa **uma vez por versão presente**, não uma vez por subscritor nem uma vez para
+    /// todos: o payload é o mesmo em todas as versões (um evento novo é aditivo, ADR-0027
+    /// Emenda 4), o envelope não.
     pub fn broadcast(&self, payload: &str) {
-        let linha = event_line(payload);
+        let mut linhas: Vec<(Versao, String)> = Vec::new();
         let mut subs = self.subs.lock().expect("subs");
-        subs.retain(|s| s.send(linha.clone()).is_ok());
+        subs.retain(|(v, s)| {
+            let linha = match linhas.iter().find(|(lv, _)| lv == v) {
+                Some((_, l)) => l.clone(),
+                None => {
+                    let l = event_line(*v, payload);
+                    linhas.push((*v, l.clone()));
+                    l
+                }
+            };
+            s.send(linha).is_ok()
+        });
     }
 
     pub fn subscribers(&self) -> usize {
@@ -183,6 +202,10 @@ impl ControlPlane {
 pub struct Server {
     listener: UnixListener,
     path: std::path::PathBuf,
+    /// As versões que este servidor negoceia. Em produção é **sempre** [`crate::proto::SUPORTADAS`]
+    /// — `bind` não aceita outra coisa, e o gate `tests/versoes_gate.rs` reprova qualquer uso de
+    /// [`Server::com_versoes`] em `src/`.
+    versoes: &'static [u64],
 }
 
 impl Server {
@@ -198,7 +221,24 @@ impl Server {
         }
         let listener = UnixListener::bind(&path)?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        Ok(Self { listener, path })
+        Ok(Self { listener, path, versoes: crate::proto::SUPORTADAS })
+    }
+
+    /// Substitui o conjunto de versões negociadas. **Só para testes** (D-M1-1): é o que deixa
+    /// provar o invariante 4 do ADR-0031 — duas ligações em dialectos diferentes — sem pôr
+    /// uma v2 vazia em produção. Com uma só versão, «versão da ligação» e «versão do daemon»
+    /// são indistinguíveis (ADR-0029 §8) e o teste não provaria nada.
+    ///
+    /// # Panics
+    /// Se o conjunto for vazio, tiver um `0`, exceder [`crate::proto::MAX_ACCEPTS`] ou não for
+    /// estritamente crescente — erro de quem escreve o teste, não entrada do fio.
+    pub fn com_versoes(mut self, versoes: &'static [u64]) -> Self {
+        assert!(!versoes.is_empty(), "conjunto de versões vazio");
+        assert!(versoes.len() <= crate::proto::MAX_ACCEPTS, "conjunto de versões grande demais");
+        assert!(versoes.iter().all(|&v| v >= 1), "versão 0 não existe");
+        assert!(versoes.windows(2).all(|w| w[0] < w[1]), "versões têm de ser estritamente crescentes");
+        self.versoes = versoes;
+        self
     }
 
     pub fn path(&self) -> &std::path::Path {
@@ -212,9 +252,10 @@ impl Server {
                 match stream {
                     Ok(s) => {
                         let cp = Arc::clone(&cp);
+                        let versoes = self.versoes;
                         std::thread::spawn(move || {
                             // Uma ligação problemática não pode derrubar o daemon.
-                            let _ = handle_connection(s, cp);
+                            let _ = handle_connection(s, cp, versoes);
                         });
                     }
                     Err(_) => break, // listener fechado
@@ -236,10 +277,21 @@ impl Server {
 /// qual não protegia. Aqui o teto é imposto **durante** a leitura, por `take(MAX_LINE + 1)`:
 /// o `+1` é o que permite distinguir uma linha de exatamente 64 KiB (legítima) de uma que
 /// passou do limite.
-fn handle_connection(stream: UnixStream, cp: Arc<ControlPlane>) -> std::io::Result<()> {
+///
+/// ## O estado da ligação
+///
+/// Vive **na pilha desta thread** e em mais lado nenhum: nenhuma outra ligação o lê nem o
+/// escreve, portanto a negociação por ligação não acrescenta estado partilhado nem locks. O
+/// único caminho que cruza ligações continua a ser o `broadcast`, que recebe a versão no
+/// momento do `subscribe`.
+fn handle_connection(
+    stream: UnixStream,
+    cp: Arc<ControlPlane>,
+    versoes: &'static [u64],
+) -> std::io::Result<()> {
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
-    let mut hello_done = false;
+    let mut estado = EstadoDaLigacao::PorNegociar;
     let mut buf: Vec<u8> = Vec::new();
 
     loop {
@@ -255,7 +307,7 @@ fn handle_connection(stream: UnixStream, cp: Arc<ControlPlane>) -> std::io::Resu
         // ler** no socket.
         if n > MAX_LINE && !buf.ends_with(b"\n") {
             let e = ProtoError::new(code::BAD_REQUEST, "linha demasiado longa");
-            let _ = writeln!(writer, "{}", err_line(None, &e));
+            let _ = writeln!(writer, "{}", err_line(estado.versao_de_resposta(), None, &e));
             let _ = writer.flush();
             // Fechamos, não drenamos. Drenar até ao próximo `\n` é ler uma quantidade que o
             // atacante escolhe — a mesma negação de serviço, só que num sítio diferente. E
@@ -274,34 +326,56 @@ fn handle_connection(stream: UnixStream, cp: Arc<ControlPlane>) -> std::io::Resu
             continue;
         }
 
-        let req = match Request::from_line(linha) {
+        let req = match Request::analisar(linha, estado, versoes) {
             Ok(r) => r,
             Err(e) => {
-                writeln!(writer, "{}", err_line(e.id, &e.err))?;
+                writeln!(writer, "{}", err_line(estado.versao_de_resposta(), e.id, &e.err))?;
                 continue;
             }
         };
 
         // Handshake obrigatório: nada é aceite antes dele (control-protocol.md).
-        if !hello_done && !matches!(req.cmd, Cmd::Hello { .. }) {
+        if estado == EstadoDaLigacao::PorNegociar && !matches!(req.cmd, Cmd::Hello { .. }) {
             let e = ProtoError::new(code::UNAUTHENTICATED, "envie `hello` primeiro");
-            writeln!(writer, "{}", err_line(Some(req.id), &e))?;
+            writeln!(writer, "{}", err_line(Versao::CHAO, Some(req.id), &e))?;
             continue;
         }
 
+        // A versão em que **este pedido** é respondido. O `hello` responde-se no chão
+        // (ADR-0031, decisão 1 — o exemplo do ADR é `← {"v":1,…,"accepts":[1,2]}`), mesmo
+        // quando vincula a ligação a outra versão: lê-se **antes** do match, por isso a
+        // resposta ao `hello` ainda sai em `v:1` e só a linha seguinte passa a N.
+        let versao_da_resposta = estado.versao_de_resposta();
+
         let resposta = match &req.cmd {
-            Cmd::Hello { client } => {
-                hello_done = true;
-                Ok(vec![
-                    ("engine", jstr(concat!("lumyx-daemon/", env!("CARGO_PKG_VERSION")))),
-                    // ADR-0031 decisão 2: derivado de `proto::SUPORTADAS`, nunca literal.
-                    ("accepts", crate::proto::accepts_json()),
-                    ("client", jstr(client)),
-                ])
-            }
+            Cmd::Hello { client, accepts } => match estado {
+                // D-M1-3: um segundo `hello` não renegoceia. Mudar o dialecto a meio da ligação
+                // deixaria um subscritor já registado a receber eventos na versão antiga.
+                EstadoDaLigacao::Vinculada(v) => Err(ProtoError::new(
+                    code::BAD_REQUEST,
+                    format!("ligação já vinculada a v={}; um segundo hello não renegoceia", v.numero()),
+                )),
+                EstadoDaLigacao::PorNegociar => match negociar(accepts, versoes) {
+                    Ok(v) => {
+                        estado = EstadoDaLigacao::Vinculada(v);
+                        Ok(vec![
+                            ("engine", jstr(concat!("lumyx-daemon/", env!("CARGO_PKG_VERSION")))),
+                            // ADR-0031 decisão 2: derivado do conjunto suportado, nunca literal.
+                            ("accepts", lista_json(versoes)),
+                            // D-M1-4: a versão escolhida é **dita**, não recalculada pelo cliente.
+                            ("protocol", v.numero().to_string()),
+                            ("client", jstr(client)),
+                        ])
+                    }
+                    // Decisão 4: sem intersecção, recusa explícita — e a ligação continua viva.
+                    Err(e) => Err(e),
+                },
+            },
             Cmd::Ping => Ok(vec![("pong", "true".into())]),
+            // Decisão 7: a versão **da ligação**, não o tecto do daemon — esse já viajou no
+            // `accepts` do `hello`, e devolvê-lo aqui seria uma segunda fonte do mesmo facto.
             Cmd::Version => Ok(vec![
-                ("protocol", crate::proto::PROTOCOL_V.to_string()),
+                ("protocol", estado.versao_de_resposta().numero().to_string()),
                 ("engine", jstr(env!("CARGO_PKG_VERSION"))),
             ]),
             Cmd::Status => {
@@ -322,7 +396,7 @@ fn handle_connection(stream: UnixStream, cp: Arc<ControlPlane>) -> std::io::Resu
             }
             Cmd::Subscribe => {
                 let (tx, rx) = mpsc::channel::<String>();
-                cp.subs.lock().expect("subs").push(tx);
+                cp.subs.lock().expect("subs").push((estado.versao_de_resposta(), tx));
                 // Escritor próprio: esta ligação passa a ter dois sentidos, e o leitor não
                 // pode ficar bloqueado à espera de eventos para continuar a aceitar comandos.
                 let mut w = writer.try_clone()?;
@@ -366,8 +440,8 @@ fn handle_connection(stream: UnixStream, cp: Arc<ControlPlane>) -> std::io::Resu
         };
 
         match resposta {
-            Ok(extra) => writeln!(writer, "{}", ok_line(req.id, &extra))?,
-            Err(e) => writeln!(writer, "{}", err_line(Some(req.id), &e))?,
+            Ok(extra) => writeln!(writer, "{}", ok_line(versao_da_resposta, req.id, &extra))?,
+            Err(e) => writeln!(writer, "{}", err_line(versao_da_resposta, Some(req.id), &e))?,
         }
         writer.flush()?;
     }

@@ -35,8 +35,8 @@ cliente deve reconectar e repetir o pedido dentro do limite.
 ## Handshake — obrigatório
 
 ```jsonc
-→ {"v":1,"id":1,"cmd":"hello","client":"ledctl/0.1"}
-← {"v":1,"id":1,"ok":true,"engine":"lumyx-daemon/0.1.0","accepts":[1],"client":"ledctl/0.1"}
+→ {"v":1,"id":1,"cmd":"hello","client":"ledctl/0.1","accepts":[1]}
+← {"v":1,"id":1,"ok":true,"engine":"lumyx-daemon/0.1.0","accepts":[1],"protocol":1,"client":"ledctl/0.1"}
 ```
 
 **Nada é aceite antes do `hello`** — qualquer outro comando devolve `unauthenticated`. O
@@ -45,11 +45,27 @@ handshake é **por ligação**: autenticar um cliente não autentica outro.
 `v` desconhecida é **recusada explicitamente**, nunca degradada (mesma regra do
 `schema_version` do ADR-0018).
 
+### Negociação de versão (ADR-0031)
+
+- O `hello` viaja **sempre em `v:1`**, e a resposta também, tal como tudo o que se emite antes do vínculo.
+- `accepts` é a lista de versões que cada lado fala. Ausente no pedido ⇒ `[1]`. Forma: array de inteiros
+  ≥ 1, no máximo 16; fora disso, `bad_request`.
+- A ligação fica vinculada à **maior versão comum**, que o daemon diz em `protocol`. Daí em diante,
+  pedidos, respostas **e eventos** dessa ligação viajam nela.
+- Sem versão comum: `unsupported_version`, com os dois conjuntos no detalhe. A ligação continua viva e
+  por negociar.
+- Depois do vínculo: outro `v` é `unsupported_version`; um segundo `hello` é `bad_request`. O `v` é julgado
+  primeiro: numa ligação vinculada a outra versão, um segundo `hello` em `v:1` recebe `unsupported_version`.
+  Inalcançável enquanto `SUPORTADAS` for `[1]`; a confirmar antes do D6.
+- `version` devolve em `protocol` a versão **da ligação**.
+
+Hoje o daemon só fala a v1 (`proto::SUPORTADAS`).
+
 ## Comandos
 
 | Comando | Args | Passa pela fila? | Notas |
 |---|---|---|---|
-| `hello` | `client` | não | obrigatório, primeiro |
+| `hello` | `client`, `accepts` | não | obrigatório, primeiro |
 | `ping` | — | não | vivo? |
 | `version` | — | não | `protocol` + `engine` |
 | `status` | — | **não** | lê um **snapshot** publicado pelo laço |

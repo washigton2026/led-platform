@@ -10,6 +10,7 @@
 
 use crate::limits::MAX_BODY;
 use led_daemon_bin::json;
+use led_daemon_bin::proto::{hello_line, pedido_line, versao_do_hello, Versao, SUPORTADAS};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 
@@ -64,6 +65,8 @@ pub struct Ligacao {
     stream: UnixStream,
     leitor: BufReader<UnixStream>,
     proximo_id: u64,
+    /// O dialecto **desta** ligação, dito pelo daemon na resposta ao `hello` (ADR-0031).
+    versao: Versao,
 }
 
 impl Ligacao {
@@ -74,20 +77,12 @@ impl Ligacao {
         let leitor = BufReader::new(
             stream.try_clone().map_err(|e| Erro::Offline(e.to_string()))?,
         );
-        let mut l = Ligacao { stream, leitor, proximo_id: 1 };
-        // ADR-0031 decisão 2: `accepts` é **bilateral** — o cliente também declara o que fala,
-        // e a lista é **derivada**, nunca escrita à mão. Reusa `proto::accepts_json()` em vez de
-        // um segundo `SUPORTADAS` aqui: o gate `os_limites_sao_os_do_gs3_e_nao_copias` já fixa
-        // que este crate não guarda cópias próprias das constantes do protocolo.
-        // O `v` da linha continua **1** (decisão 1: o `hello` é o chão, e é permanente).
-        l.pedir(
-            "hello",
-            &format!(
-                r#","client":"{}","accepts":{}"#,
-                json::escape(cliente),
-                led_daemon_bin::proto::accepts_json()
-            ),
-        )?;
+        // Até o daemon responder, a ligação está no chão — o `hello` viaja sempre em `v:1`
+        // (ADR-0031, decisão 1), e `hello_line` declara o `accepts` derivado (decisão 2).
+        let mut l = Ligacao { stream, leitor, proximo_id: 1, versao: Versao::CHAO };
+        let id = l.novo_id();
+        let resposta = l.trocar(&hello_line(id, cliente))?;
+        l.versao = versao_do_hello(&resposta, SUPORTADAS).map_err(Erro::Protocolo)?;
         Ok(l)
     }
 
@@ -96,9 +91,18 @@ impl Ligacao {
     /// `args_extra` é um fragmento JSON já escapado (ex.: `,"args":{"to_ms":4000}`) — o
     /// console não constrói tipos de comando próprios, escreve o que o protocolo v1 define.
     pub fn pedir(&mut self, cmd: &str, args_extra: &str) -> Result<String, Erro> {
+        let id = self.novo_id();
+        self.trocar(&pedido_line(self.versao, id, cmd, args_extra))
+    }
+
+    fn novo_id(&mut self) -> u64 {
         let id = self.proximo_id;
         self.proximo_id += 1;
-        let linha = format!(r#"{{"v":1,"id":{id},"cmd":"{cmd}"{args_extra}}}"#);
+        id
+    }
+
+    /// Escreve uma linha já construída e lê a resposta. Partilhado pelo `hello` e pelos pedidos.
+    fn trocar(&mut self, linha: &str) -> Result<String, Erro> {
         if linha.len() > MAX_BODY {
             return Err(Erro::PedidoDemasiadoGrande { bytes: linha.len(), limite: MAX_BODY });
         }

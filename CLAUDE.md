@@ -71,6 +71,9 @@ Fluxo de dados (render→saída, áudio→luz, `audio-core` via `led-bridge`): [
 - **Per-universe wrapping sequence** in sACN; one universe per datagram; per-universe
   multicast group (239.255.hi.lo) — and **one sender per universe** (ArtPoll detects a
   conflict and names the other IP before starting). Multicast needs IGMP on the path (`/security`).
+- **A versão do IPC é da ligação, não do daemon** (ADR-0031): emissores exigem a `Versao`; o `hello` viaja sempre em
+  `v:1`; a v2 só entra em `proto::SUPORTADAS` com o primeiro comando que a exija (D6). `com_versoes` é só para testes
+  (`tests/versoes_gate.rs`; o efeito mede-se com processos reais em `versoes_processos.rs` e `negociacao.rs`).
 - **Hann window before every FFT** (structural: `magnitude_spectrum` is the only path);
   **`sample_rate` explicit**, never hardcoded; spectral-flux beat with a slow-EMA threshold.
 - `audio-core` (separate leaf, see crate map): same Hann/sample_rate/spectral-flux
@@ -90,7 +93,7 @@ CI: **9 checks obrigatórios** na main (lidos pela API em 2026-11-28): `test (ub
   7 testes + passo audio-core 5/5). `led-pixel-engine` tem 0 em produção.
 - `test (windows-2025)`: bloqueante desde o D11 (ADR-0013 sem emenda: o Windows não orienta a arquitetura); não cobre
   os testes `#[cfg(unix)]`.
-- Governance: `scripts/audit_gate.py` (KB-012) — 39 TD · 25 OK · 12 open · 2 wontfix (TD-029 fechado e TD-041 aberto a 2026-12-04); `test_audit_gate.py` 36/36
+- Governance: `scripts/audit_gate.py` (KB-012) — 44 TD · 25 OK · 17 open · 2 wontfix (TD-045…049 abertos pelo M1; 042…044 estão no PR #79); `test_audit_gate.py` 36/36
   (`N_GATE`), hook 4/4. Regras do gate: docstring de `scripts/audit_gate.py`. A CI **não** corre o e2e.
 - O que cada job exige, os canários e o histórico: [ROADMAP I.3](./docs/ROADMAP.md), instantâneo de 2026-11-28.
 

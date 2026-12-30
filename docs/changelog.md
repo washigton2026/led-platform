@@ -66,6 +66,57 @@ entrada, não estrutural; fica aqui. «estrutural, sem ADR» = não promovida no
 
 ---
 
+### 2026-12-30 — M1: testes reforçados depois do falsifier
+
+**Done.**
+- O falsifier do Gauntlet (2026-12-29) não achou defeito no comportamento do M1, mas 8 das suas 9 mutações deixavam a
+  suite verde. A entrada de 2026-12-28 («7 mutações, 7 vermelhas») é verdadeira e não media isto.
+- `tests/ipc.rs`: `subir()` volta a medir o conjunto que `Server::bind` escolhe (era cobertura retirada pelo M1);
+  segundo `hello` em produção; linha longa numa ligação v2.
+- Novos: `versoes_gate.rs` (texto, corre também no Windows), `versoes_processos.rs` (binários `led-daemon` e `ledctl`) e
+  `led-console-bin/tests/negociacao.rs` (console contra um daemon falso).
+- TD-048 (linhas intercaladas depois do `subscribe`) e TD-049 (três folgas menores) abertos: anteriores ao M1. O ledger
+  fica em 44 TD · 25 OK · 17 open · 2 wontfix.
+
+**Invariants verified** (Linux, container de nuvem, 2026-12-30).
+- As 9 mutações, cada uma em cópia e target próprios: 9 vermelhas; controlo verde. A do envelope escrito à mão com aspas
+  escapadas só é apanhada pelo gate de texto, porque com uma só versão o efeito é igual.
+- `cargo test --workspace`: 1279 passed · 0 failed · 10 ignored · 113 binários; clippy `-D warnings` exit 0; `tsc_gate.sh`
+  exit 0; `audit_gate.py` 0 Critical.
+
+**Pending.**
+- CI lida no log, ronda final do Gauntlet e `~/lumyx-e2e.sh`.
+
+**Decisions.**
+- Nenhuma. O código de produção não mudou, só um comentário em `server.rs`.
+
+---
+
+### 2026-12-28 — M1: negociação de versão do IPC por ligação (ADR-0031, decisões 1–7)
+
+**Done.**
+- Daemon: `EstadoDaLigacao` por ligação; `negociar` = maior versão comum; o `accepts` do pedido passa a ser lido;
+  os três emissores exigem a `Versao`; o `broadcast` sai no dialecto de cada subscritor; `version` diz a versão da
+  ligação. A constante `PROTOCOL_V` deixou de existir.
+- Clientes: `ledctl` e console constroem as linhas com `proto::{hello_line, pedido_line}`; saíram os 7 `"v":1` à mão.
+- ADR-0031 Emenda 1; TD-045, TD-046 e TD-047 abertos (42 TD · 25 OK · 15 open · 2 wontfix).
+
+**Invariants verified** (Linux, container de nuvem, 2026-12-28).
+- `cargo test --workspace`: 1269 passed · 0 failed · 10 ignored · 110 binários; clippy `-D warnings` exit 0.
+- `tsc_gate.sh` exit 0, sem alteração ao contrato TS; `audit_gate.py` 0 Critical.
+- 7 mutações, 7 vermelhas, cada uma com binário de sha256 distinto; controlo sem mutação verde.
+- Binários reais: `ledctl` ping/version/status/seek/shutdown contra o `led-daemon`.
+
+**Pending.**
+- CI lida no log (macOS e Windows não corridos). O e2e não foi corrido.
+- O PR #79 toca `server.rs`, `proto.rs` e o ledger (TD-042 a TD-044): quem entrar em segundo resolve o conflito.
+
+**Decisions.**
+- D-M1-1 a D-M1-6 do proprietário (2026-12-28), na Emenda 1. `SUPORTADAS` continua `[1]` até ao comando do D6.
+- Muda comportamento: um segundo `hello` na mesma ligação passa a ser recusado (`bad_request`).
+
+---
+
 ### 2026-12-04b — TD-041 aberto: o lumyx-hwcheck e o led-player enviam ao rig sem guarda (ADR-0005)
 
 **Done.**
